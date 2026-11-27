@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from datetime import datetime
-from typing import Any, Callable, Protocol
+from typing import Any, Protocol
 
 import pandas as pd
 
@@ -131,16 +132,18 @@ class LeaversChecker:
             action_required = "Verify reason (Rehire / New Hire / Erroneous inclusion)"
             status_code = "OK_ACTIVE_BOTH"
 
-            if do_deep_check and hasattr(self.sf_client, "get_job_details"):
-                job_res = await self.sf_client.get_job_details(person_id)  # type: ignore[attr-defined]
+            get_details = getattr(self.sf_client, "get_job_details", None)
+            if do_deep_check and callable(get_details):
+                job_res_raw: Any = await get_details(person_id)
+                job_res: dict[str, Any] = job_res_raw if isinstance(job_res_raw, dict) else {}
                 sf_res = {**sf_res, "job_details": job_res}
                 if job_res.get("ok"):
                     sf_job_info = _safe_str(job_res.get("summary"))
                     ev_label = _safe_str(job_res.get("event_reason_label"))
                     ev_code = _safe_str(job_res.get("event_reason_code"))
                     if ev_label or ev_code:
-                        ev_str = f"{ev_label} [{ev_code}]" if (ev_label and ev_code) else (ev_label or ev_code)
-                        scenario_desc = f"Active in Both (SF Event: {ev_str})"
+                        ev_str = f"{ev_label} ({ev_code})" if (ev_label and ev_code) else (ev_label or ev_code)
+                        scenario_desc = f"Active in Both (Event Reason: {ev_str})"
                         action_required = f"Verified in SF ({ev_str}) - Confirm no UKG termination needed"
                 else:
                     sf_job_info = f"Deep-check failed: {job_res.get('error', 'Unknown error')}"

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import sys
 import unittest
+from collections.abc import Coroutine
 from pathlib import Path
-from typing import Any, Coroutine, TypeVar
+from typing import Any, TypeVar
 
 T = TypeVar("T")
 
@@ -79,7 +80,7 @@ class TestLeaversChecker(unittest.TestCase):
                     "ok": True,
                     "event_reason_code": "HIRNEW",
                     "event_reason_label": "New Hire",
-                    "summary": "Event Reason: New Hire (HIRNEW) | Title: Team Member",
+                    "summary": "Event Reason: New Hire (HIRNEW)",
                 }
             },
         )
@@ -110,8 +111,8 @@ class TestLeaversChecker(unittest.TestCase):
         self.assertIn("Inactive in UKG & Inactive in SF", results[6]["Scenario Description"])
         self.assertEqual(results[1]["Scenario"], "Scenario 2")
         self.assertEqual(results[2]["Scenario"], "Scenario 3")
-        self.assertIn("New Hire [HIRNEW]", results[2]["Scenario Description"])
-        self.assertIn("HIRNEW", results[2]["SF Job Info"])
+        self.assertIn("New Hire (HIRNEW)", results[2]["Scenario Description"])
+        self.assertEqual(results[2]["SF Job Info"], "Event Reason: New Hire (HIRNEW)")
         self.assertEqual(results[3]["Scenario"], "Scenario 4")
         # UKG timeout must NOT be masked as Scenario 1
         self.assertEqual(results[4]["Scenario"], "Error")

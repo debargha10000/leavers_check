@@ -8,7 +8,7 @@ from typing import Any
 
 from playwright.async_api import FrameLocator, Locator, Page
 
-from leavers_check.browser.cdp_client import CDPClient, _matches_keywords
+from leavers_check.browser.cdp_client import CDPClient, matches_keywords
 from leavers_check.config import UKGConfig
 
 logger = logging.getLogger(__name__)
@@ -75,7 +75,7 @@ class UKGClient:
         """
         page = await self.cdp.ensure_ukg_tab()
 
-        if _matches_keywords(page.url, self.cfg.login_url_keywords):
+        if matches_keywords(page.url, self.cfg.login_url_keywords):
             return {
                 "active": False,
                 "found_name": None,

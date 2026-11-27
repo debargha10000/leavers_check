@@ -1,4 +1,4 @@
-"""SuccessFactors (SF) OData action-search client."""
+"""SuccessFactors (SF) OData action-search and job-reason client."""
 
 from __future__ import annotations
 
@@ -6,16 +6,138 @@ import logging
 from datetime import datetime
 from typing import Any
 
-from leavers_check.browser.cdp_client import CDPClient, _matches_keywords
+from leavers_check.browser.cdp_client import CDPClient, matches_keywords
 from leavers_check.config import SFConfig
 
 logger = logging.getLogger(__name__)
 
 
-class SFClient:
-    """Queries SuccessFactors people status using the authenticated browser session."""
+def _parse_action_search_payload(res: dict[str, Any] | None) -> dict[str, Any]:
+    """Extract active user status from a `queryActionSearch` response payload."""
+    if not res or not res.get("ok"):
+        err_msg = str(res.get("error", "Empty response from SF evaluate")) if res else "No response"
+        return {
+            "active": False,
+            "found_name": None,
+            "found_id": None,
+            "total_count": 0,
+            "title": None,
+            "method": "FAILED",
+            "error": err_msg,
+        }
 
-    def __init__(self, cdp: CDPClient, cfg: SFConfig):
+    data = res.get("data")
+    if not isinstance(data, dict):
+        return {
+            "active": False,
+            "found_name": None,
+            "found_id": None,
+            "total_count": 0,
+            "title": None,
+            "method": "API (queryActionSearch)",
+            "error": None,
+        }
+
+    d_obj = data.get("d")
+    search_vo = d_obj.get("GlobalSearchResultVO") if isinstance(d_obj, dict) else None
+    peoples = search_vo.get("peoples") if isinstance(search_vo, dict) else None
+
+    if isinstance(peoples, dict):
+        total_count = int(peoples.get("totalCount", 0) or 0)
+        items_obj = peoples.get("items")
+        items = items_obj.get("results", []) if isinstance(items_obj, dict) else []
+
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            if str(item.get("isActive", "")).lower() != "true":
+                continue
+
+            name = item.get("name") or item.get("generalDisplayName")
+            pid_ext = str(item.get("personIdExternal", "")).strip()
+            kv_obj = item.get("keyValues")
+            kv_list = kv_obj.get("results", []) if isinstance(kv_obj, dict) else []
+            title_val = next(
+                (kv.get("value") for kv in kv_list if isinstance(kv, dict) and kv.get("key") == "TITLE"),
+                None,
+            )
+            return {
+                "active": True,
+                "found_name": name,
+                "found_id": pid_ext,
+                "total_count": total_count,
+                "title": title_val,
+                "method": "API (queryActionSearch)",
+                "error": None,
+            }
+
+    return {
+        "active": False,
+        "found_name": None,
+        "found_id": None,
+        "total_count": 0,
+        "title": None,
+        "method": "API (queryActionSearch)",
+        "error": None,
+    }
+
+
+def _parse_job_details_payload(res: dict[str, Any] | None, person_id: str) -> dict[str, Any]:
+    """Extract only the SF Event Reason from the assignment & jobDetails payload."""
+    if not res or not res.get("ok"):
+        err = str(res.get("error", "Unknown deep-check failure")) if res else "No response"
+        return {"ok": False, "summary": "", "error": err}
+
+    person_raw = res.get("person")
+    person: dict[str, Any] = person_raw if isinstance(person_raw, dict) else {}
+
+    job_data_raw = res.get("jobData")
+    job_data: dict[str, Any] = job_data_raw if isinstance(job_data_raw, dict) else {}
+
+    details_raw = job_data.get("jobDetails")
+    job_details_list: list[Any] = details_raw if isinstance(details_raw, list) else []
+
+    if not job_details_list:
+        logger.debug(
+            "SF jobDetails empty for %s (assignmentUUID=%s, rawJobKeys=%s, jobDataKeys=%s)",
+            person_id,
+            person.get("assignmentUUID"),
+            res.get("rawJobKeys"),
+            list(job_data.keys()),
+        )
+
+    first_slice = job_details_list[0] if job_details_list else {}
+    latest_job: dict[str, Any] = first_slice if isinstance(first_slice, dict) else {}
+
+    event_raw = latest_job.get("eventReasonDetail")
+    event_detail: dict[str, Any] = event_raw if isinstance(event_raw, dict) else {}
+    event_code = str(event_detail.get("code") or "").strip()
+    event_label = str(event_detail.get("label") or "").strip()
+
+    if event_label and event_code:
+        summary = f"Event Reason: {event_label} ({event_code})"
+    elif event_label or event_code:
+        summary = f"Event Reason: {event_label or event_code}"
+    else:
+        summary = ""
+
+    return {
+        "ok": True,
+        "assignment_id": str(person.get("assignmentId") or "").strip() or None,
+        "assignment_uuid": person.get("assignmentUUID"),
+        "event_reason_code": event_code,
+        "event_reason_label": event_label,
+        "job_details_count": len(job_details_list),
+        "raw_job_keys": res.get("rawJobKeys", []),
+        "summary": summary,
+        "error": None,
+    }
+
+
+class SFClient:
+    """Queries SuccessFactors people status and event reason using the browser session."""
+
+    def __init__(self, cdp: CDPClient, cfg: SFConfig) -> None:
         self.cdp = cdp
         self.cfg = cfg
 
@@ -23,12 +145,12 @@ class SFClient:
         """
         Query SuccessFactors `queryActionSearch` for a Person ID.
 
-        Always returns a structured dict (never None) with an explicit `error` field
-        so session expiry or HTTP failures are surfaced rather than masked as inactive.
+        Always returns a structured dict with an explicit `error` field so session
+        expiry or HTTP failures are surfaced rather than masked as inactive.
         """
         page = await self.cdp.ensure_sf_tab()
 
-        if _matches_keywords(page.url, self.cfg.login_url_keywords):
+        if matches_keywords(page.url, self.cfg.login_url_keywords):
             return {
                 "active": False,
                 "found_name": None,
@@ -40,7 +162,7 @@ class SFClient:
             }
 
         try:
-            res = await page.evaluate(
+            res: dict[str, Any] | None = await page.evaluate(
                 """async ({ personId, endpoint, crbParam }) => {
                     const params = new URLSearchParams(window.location.search);
                     const crb = params.get(crbParam) || '';
@@ -99,55 +221,10 @@ class SFClient:
                     "crbParam": self.cfg.crb_param,
                 },
             )
-
-            if not res or not res.get("ok"):
-                err_msg = res.get("error", "Empty response from SF evaluate") if res else "No response"
-                logger.warning("SF API error for %s: %s", person_id, err_msg)
-                return {
-                    "active": False,
-                    "found_name": None,
-                    "found_id": None,
-                    "total_count": 0,
-                    "title": None,
-                    "method": "FAILED",
-                    "error": err_msg,
-                }
-
-            peoples = res["data"].get("d", {}).get("GlobalSearchResultVO", {}).get("peoples")
-            if peoples:
-                total_count = int(peoples.get("totalCount", 0))
-                items = peoples.get("items", {}).get("results", [])
-                for item in items:
-                    is_act = str(item.get("isActive", "")).lower() == "true"
-                    name = item.get("name") or item.get("generalDisplayName")
-                    pid_ext = str(item.get("personIdExternal", "")).strip()
-
-                    title_val = None
-                    for kv in item.get("keyValues", {}).get("results", []):
-                        if kv.get("key") == "TITLE":
-                            title_val = kv.get("value")
-                            break
-
-                    if is_act:
-                        return {
-                            "active": True,
-                            "found_name": name,
-                            "found_id": pid_ext,
-                            "total_count": total_count,
-                            "title": title_val,
-                            "method": "API (queryActionSearch)",
-                            "error": None,
-                        }
-
-            return {
-                "active": False,
-                "found_name": None,
-                "found_id": None,
-                "total_count": 0,
-                "title": None,
-                "method": "API (queryActionSearch)",
-                "error": None,
-            }
+            parsed = _parse_action_search_payload(res)
+            if parsed.get("error"):
+                logger.warning("SF API error for %s: %s", person_id, parsed["error"])
+            return parsed
 
         except Exception as exc:
             logger.exception("SF check failed for Person ID %s", person_id)
@@ -163,17 +240,17 @@ class SFClient:
 
     async def get_job_details(self, person_id: str) -> dict[str, Any]:
         """
-        Fetch extended SuccessFactors assignment & job details for Scenario 3 verification.
+        Fetch the SuccessFactors Event Reason for a Scenario 3 employee.
 
         Step 1: Resolve `assignmentUUID` via `/rest/foundation/search/v1/persons/$query`.
-        Step 2: Fetch latest `jobDetails` (including `eventReasonDetail` such as New Hire / Rehire)
-                and `pendingApprovals` via `/rest/workforce/uiconfig/v1/configs/PPXJobInfoJobFields`.
+        Step 2: Fetch `jobDetails` (specifically `eventReasonDetail`) via `PPXJobInfoJobFields`
+                (with fallback to `/rest/workforce/v1/assignments/{assignmentUUID}`).
         """
         page = await self.cdp.ensure_sf_tab()
         today_str = datetime.now().strftime("%Y-%m-%d")
 
         try:
-            res = await page.evaluate(
+            res: dict[str, Any] | None = await page.evaluate(
                 """async ({ personId, searchEndpoint, jobInfoEndpoint, asOfDate }) => {
                     const headers = {
                         'Accept': 'application/json',
@@ -181,17 +258,21 @@ class SFClient:
                     };
 
                     try {
+                        const selectCols = [
+                            'name', 'loginName', 'title', 'assignmentUUID', 'assignmentId',
+                            'personUUID', 'photoViewable', 'isActive', 'isContingentWorker',
+                            'hasMultipleEmployment', 'hasGlobalAssignment'
+                        ].join(',');
                         const rawBody =
                             `$search=${encodeURIComponent(personId)}` +
                             `&$filter=isActive in (true,false)` +
-                            `&$select=name,loginName,title,assignmentUUID,assignmentId,personUUID,photoViewable,isActive,isContingentWorker,hasMultipleEmployment,hasGlobalAssignment`;
+                            `&$select=${selectCols}`;
 
                         let searchResp = await fetch(searchEndpoint, {
                             method: 'POST',
                             headers: {
                                 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-                                'Accept': 'application/json',
-                                'X-Requested-With': 'XMLHttpRequest'
+                                ...headers
                             },
                             body: rawBody
                         });
@@ -200,8 +281,7 @@ class SFClient:
                                 method: 'POST',
                                 headers: {
                                     'Content-Type': 'text/plain; charset=UTF-8',
-                                    'Accept': 'application/json',
-                                    'X-Requested-With': 'XMLHttpRequest'
+                                    ...headers
                                 },
                                 body: rawBody
                             });
@@ -223,7 +303,6 @@ class SFClient:
                             return { ok: false, error: 'No matching person record found in foundation search' };
                         }
 
-                        // Prefer active record matching searched ID, then any active assignment
                         const match =
                             persons.find(p => String(p.assignmentId || '') === String(personId) && p.isActive) ||
                             persons.find(p => p.isActive) ||
@@ -235,14 +314,14 @@ class SFClient:
                             return { ok: false, error: 'Missing assignmentUUID in person search response' };
                         }
 
+                        const expand = [
+                            'jobDetails($select=*;selectWhen=notNull($top=7))',
+                            'pendingApprovals($expand=jobDetails($select=*;$count=true))'
+                        ].join(',');
                         const jobUrl =
                             `${jobInfoEndpoint}?assignmentId=${encodeURIComponent(assignmentUUID)}` +
-                            `&$at=${encodeURIComponent(asOfDate)}` +
-                            `&$expand=jobDetails($select=*;selectWhen=notNull($top=7)),pendingApprovals($expand=jobDetails($select=*;$count=true))`;
-                        const jobResp = await fetch(jobUrl, {
-                            method: 'GET',
-                            headers
-                        });
+                            `&$at=${encodeURIComponent(asOfDate)}&$expand=${expand}`;
+                        const jobResp = await fetch(jobUrl, { method: 'GET', headers });
                         if (!jobResp.ok) {
                             return { ok: false, error: `Job info HTTP ${jobResp.status}` };
                         }
@@ -250,14 +329,17 @@ class SFClient:
                         if (!jobCT.toLowerCase().includes('json')) {
                             return { ok: false, error: 'Non-JSON job info response' };
                         }
+
                         const jobJson = await jobResp.json();
                         let jobData = jobJson?.['$data'] || jobJson?.d || jobJson || {};
                         if (!(jobData.jobDetails && jobData.jobDetails.length)) {
-                            // Fallback to WorkforceAssignment endpoint if UI config returned no jobDetails
                             try {
-                                const assignUrl = `/rest/workforce/v1/assignments/${encodeURIComponent(assignmentUUID)}?$at=${encodeURIComponent(asOfDate)}&$expand=jobDetails($select=*)`;
+                                const assignUrl =
+                                    `/rest/workforce/v1/assignments/${encodeURIComponent(assignmentUUID)}` +
+                                    `?$at=${encodeURIComponent(asOfDate)}&$expand=jobDetails($select=*)`;
                                 const assignResp = await fetch(assignUrl, { method: 'GET', headers });
-                                if (assignResp.ok && (assignResp.headers.get('content-type') || '').toLowerCase().includes('json')) {
+                                const assignCT = assignResp.headers.get('content-type') || '';
+                                if (assignResp.ok && assignCT.toLowerCase().includes('json')) {
                                     const assignJson = await assignResp.json();
                                     const assignData = assignJson?.['$data'] || assignJson?.d || assignJson || {};
                                     if (assignData.jobDetails && assignData.jobDetails.length) {
@@ -269,7 +351,6 @@ class SFClient:
                         return {
                             ok: true,
                             person: match,
-                            totalAssignments: persons.length,
                             jobData,
                             rawJobKeys: Object.keys(jobJson || {})
                         };
@@ -284,86 +365,7 @@ class SFClient:
                     "asOfDate": today_str,
                 },
             )
-
-            if not res or not res.get("ok"):
-                err = res.get("error", "Unknown deep-check failure") if res else "No response"
-                return {"ok": False, "summary": "", "error": err}
-
-            person = res.get("person", {})
-            job_data = res.get("jobData", {})
-            job_details_list = job_data.get("jobDetails") or []
-            if not job_details_list:
-                logger.debug(
-                    "SF jobDetails empty for %s (assignmentUUID=%s, rawJobKeys=%s, jobDataKeys=%s)",
-                    person_id,
-                    person.get("assignmentUUID"),
-                    res.get("rawJobKeys"),
-                    list(job_data.keys()),
-                )
-            latest_job = job_details_list[0] if job_details_list else {}
-
-            assignment_id = str(person.get("assignmentId") or "").strip()
-            event_detail = latest_job.get("eventReasonDetail") or {}
-            event_code = event_detail.get("code") or ""
-            event_label = event_detail.get("label") or ""
-            job_title = latest_job.get("jobTitle") or (latest_job.get("jobCodeDetail") or {}).get("label") or ""
-            job_family = (latest_job.get("customString3Detail") or {}).get("label") or ""
-            manager_name = (latest_job.get("managerIdDetail") or {}).get("displayName") or ""
-            country = (latest_job.get("countryOfCompanyDetail") or {}).get("label") or latest_job.get("countryCode") or ""
-            pay_grade = (latest_job.get("payGradeDetail") or {}).get("code") or ""
-
-            pending_obj = job_data.get("pendingApprovals") or {}
-            pending_items = pending_obj.get("jobDetails") or []
-            pending_count = int(pending_obj.get("jobDetails@count", len(pending_items)) or 0)
-
-            parts: list[str] = []
-            if event_label or event_code:
-                ev = f"{event_label} ({event_code})" if (event_label and event_code) else (event_label or event_code)
-                parts.append(f"Event Reason: {ev}")
-            if assignment_id and assignment_id != str(person_id).strip():
-                parts.append(f"Active Assignment ID: {assignment_id} (searched {person_id})")
-            if job_title:
-                parts.append(f"Title: {job_title}")
-            if job_family:
-                parts.append(f"Job Family: {job_family}")
-            if manager_name:
-                parts.append(f"Manager: {manager_name}")
-            if country:
-                parts.append(f"Country: {country}")
-            if pay_grade:
-                parts.append(f"Grade: {pay_grade}")
-            if person.get("isContingentWorker"):
-                parts.append("Contingent Worker")
-            if person.get("hasMultipleEmployment"):
-                parts.append("Multiple Employment")
-            if person.get("hasGlobalAssignment"):
-                parts.append("Global Assignment")
-            if pending_count > 0:
-                pending_labels = [str(p.get("label") or "Pending") for p in pending_items[:2]]
-                parts.append(f"Pending Approvals ({pending_count}): {', '.join(pending_labels)}")
-
-            return {
-                "ok": True,
-                "assignment_id": assignment_id or None,
-                "assignment_uuid": person.get("assignmentUUID"),
-                "person_id_internal": person.get("personId"),
-                "total_assignments": res.get("totalAssignments", 1),
-                "event_reason_code": event_code,
-                "event_reason_label": event_label,
-                "job_title": job_title,
-                "job_family": job_family,
-                "manager_name": manager_name,
-                "country": country,
-                "pay_grade": pay_grade,
-                "is_contingent_worker": bool(person.get("isContingentWorker")),
-                "has_multiple_employment": bool(person.get("hasMultipleEmployment")),
-                "has_global_assignment": bool(person.get("hasGlobalAssignment")),
-                "pending_approvals_count": pending_count,
-                "job_details_count": len(job_details_list),
-                "raw_job_keys": res.get("rawJobKeys", []),
-                "summary": " | ".join(parts) if parts else "Active assignment found (no job event details)",
-                "error": None,
-            }
+            return _parse_job_details_payload(res, person_id)
         except Exception as exc:
             logger.exception("SF deep-check failed for Person ID %s", person_id)
             return {"ok": False, "summary": "", "error": str(exc)}

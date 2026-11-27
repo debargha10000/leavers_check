@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any, cast
 from unittest.mock import patch
 
 from openpyxl import load_workbook
@@ -239,8 +240,8 @@ class TestReporterAndLauncher(unittest.TestCase):
         cdp = CDPClient(b_cfg, s_cfg, CredentialsConfig(email="user@example.com"))
         fake_page = FakePage()
         fake_ctx = FakeContext()
-        cdp.opened_pages.append(fake_page)  # type: ignore[arg-type]
-        cdp.created_context = fake_ctx  # type: ignore[assignment]
+        cdp.opened_pages.append(cast(Any, fake_page))
+        cdp.created_context = cast(Any, fake_ctx)
 
         coro = cdp.cleanup(close_opened=True, close_browser_process=False)
         try:

@@ -288,7 +288,7 @@ async def run_workflow(
             close_browser_process=cfg.browser.close_browser_on_exit and session_info.launched,
         )
         if cleanup_state is not None:
-            cleanup_state["browser_closed"] = cdp._browser_closed
+            cleanup_state["browser_closed"] = cdp.browser_closed
 
     if results is None or source_path is None or started_dt is None or completed_dt is None:
         return 1

@@ -211,7 +211,10 @@ class LeaversReporter:
 
         # Sheet 1: Detailed Audit
         ws = wb.active
-        ws.title = self.cfg.audit_sheet_name
+        if ws is None:
+            ws = wb.create_sheet(title=self.cfg.audit_sheet_name)
+        else:
+            ws.title = self.cfg.audit_sheet_name
 
         headers = [
             "Person ID",
@@ -222,7 +225,7 @@ class LeaversReporter:
             "UKG Name",
             "SF Active",
             "SF Name",
-            "SF Job Info / Event Reason",
+            "SF Event Reason",
             "Scenario",
             "Scenario Description",
             "Action Required",

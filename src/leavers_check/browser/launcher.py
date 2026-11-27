@@ -237,15 +237,16 @@ def ensure_browser_session(cfg: BrowserConfig, auto_launch: bool = True) -> Brow
         cfg.incognito,
     )
 
-    popen_kwargs: dict[str, object] = {"close_fds": True}
     if os.name == "nt":
         detached_process = 0x00000008
         create_new_process_group = 0x00000200
-        popen_kwargs["creationflags"] = detached_process | create_new_process_group
+        proc = subprocess.Popen(
+            cmd,
+            close_fds=True,
+            creationflags=detached_process | create_new_process_group,
+        )
     else:
-        popen_kwargs["start_new_session"] = True
-
-    proc = subprocess.Popen(cmd, **popen_kwargs)  # type: ignore[arg-type]
+        proc = subprocess.Popen(cmd, close_fds=True, start_new_session=True)
 
     deadline = time.monotonic() + cfg.launch_timeout_seconds
     while time.monotonic() < deadline:

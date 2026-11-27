@@ -5,9 +5,9 @@ from __future__ import annotations
 import logging
 import os
 import warnings
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Callable
 
 import pandas as pd
 
@@ -186,10 +186,10 @@ def load_leavers_report(file_path: str | Path, excel_cfg: ExcelConfig) -> pd.Dat
 
     marker = excel_cfg.header_marker.strip()
     header_idx: int | None = None
-    for idx, row in raw_df.iterrows():
-        cells = [str(v).strip() for v in row.values if not pd.isna(v)]
+    for idx, row_values in enumerate(raw_df.itertuples(index=False, name=None)):
+        cells = [str(v).strip() for v in row_values if not pd.isna(v)]
         if marker in cells:
-            header_idx = int(idx)  # type: ignore[arg-type]
+            header_idx = idx
             break
 
     if header_idx is None:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Iterable
+from collections.abc import Iterable
 from urllib.parse import urlparse
 
 from playwright.async_api import Browser, BrowserContext, Page, Playwright, async_playwright
@@ -20,7 +20,8 @@ from leavers_check.config import (
 logger = logging.getLogger(__name__)
 
 
-def _matches_keywords(text: str, keywords: Iterable[str]) -> bool:
+def matches_keywords(text: str, keywords: Iterable[str]) -> bool:
+    """Return True if any non-empty keyword appears case-insensitively in `text`."""
     lowered = text.lower()
     return any(kw.lower() in lowered for kw in keywords if kw)
 
@@ -62,6 +63,11 @@ class CDPClient:
         self.sf_page: Page | None = None
         self._submitted_prompts: set[tuple[int, str]] = set()
         self._browser_closed: bool = False
+
+    @property
+    def browser_closed(self) -> bool:
+        """Return True if cleanup sent CDP Browser.close during this session."""
+        return self._browser_closed
 
     async def connect(self) -> None:
         """Connect over CDP to the running browser and locate any already-open tabs."""
@@ -123,17 +129,17 @@ class CDPClient:
         if expected_host and not expected_host.endswith(".example.com"):
             if page_host == expected_host:
                 return True
-            if _matches_keywords(page.url, url_keywords):
+            if matches_keywords(page.url, url_keywords):
                 return False
             return False
 
-        if _matches_keywords(page.url, url_keywords):
+        if matches_keywords(page.url, url_keywords):
             return True
         try:
             title = await page.title()
         except Exception:
             title = ""
-        return _matches_keywords(title, title_keywords)
+        return matches_keywords(title, title_keywords)
 
     def _is_better_tab(
         self,
@@ -144,8 +150,8 @@ class CDPClient:
         """Prefer non-blank, non-login tabs over blank or SSO-redirect tabs."""
         if current is None or current.is_closed() or _is_blank_url(current.url):
             return True
-        current_is_login = _matches_keywords(current.url, login_keywords)
-        candidate_is_login = _matches_keywords(candidate.url, login_keywords)
+        current_is_login = matches_keywords(current.url, login_keywords)
+        candidate_is_login = matches_keywords(candidate.url, login_keywords)
         return current_is_login and not candidate_is_login
 
     async def _discover_existing_tabs(self, log_summary: bool = False) -> None:
@@ -354,7 +360,7 @@ class CDPClient:
         if not self.credentials_cfg.auto_fill_sso or not email or page.is_closed():
             return False
 
-        if not _matches_keywords(page.url, login_keywords):
+        if not matches_keywords(page.url, login_keywords):
             return False
 
         # 1. Microsoft / SSO account picker tile matching configured email
@@ -449,10 +455,10 @@ class CDPClient:
         page = await self.ensure_ukg_tab()
         url = page.url or ""
 
-        if _matches_keywords(url, ukg_cfg.login_url_keywords):
+        if matches_keywords(url, ukg_cfg.login_url_keywords):
             return False, f"UKG tab is on a login/SSO page ({url})."
 
-        if not _matches_keywords(url, ukg_cfg.url_match_keywords):
+        if not matches_keywords(url, ukg_cfg.url_match_keywords):
             return False, f"UKG tab is not on a UKG URL ({url})."
 
         try:
@@ -475,10 +481,10 @@ class CDPClient:
         page = await self.ensure_sf_tab()
         url = page.url or ""
 
-        if _matches_keywords(url, sf_cfg.login_url_keywords):
+        if matches_keywords(url, sf_cfg.login_url_keywords):
             return False, f"SuccessFactors tab is on a login/SSO page ({url})."
 
-        if not _matches_keywords(url, sf_cfg.url_match_keywords):
+        if not matches_keywords(url, sf_cfg.url_match_keywords):
             return False, f"SuccessFactors tab is not on a SuccessFactors URL ({url})."
 
         try:
