@@ -1,0 +1,130 @@
+# ==============================================================================
+# Weekly Leavers Check - Public Template Configuration
+# ==============================================================================
+# Keep client-specific URLs, custom folders, and branding out of Git by placing
+# overrides in `config.local.toml` (gitignored) or `~/.leavers_check/config.local.toml`.
+# Paths support relative paths, ~ (home), and %ENV% variables.
+
+[paths]
+# Primary folder where weekly leavers Excel files are placed
+input_dir = "input"
+# Extra folders searched if no matching file is found in input_dir
+additional_input_dirs = [".", "~/Downloads"]
+# Glob patterns used to auto-discover the weekly leavers report
+input_file_patterns = ["WeeklyLeavers*.xls", "WeeklyLeavers*.xlsx"]
+# Output directory for generated Excel audit reports and ticket resolution notes
+output_dir = "reports"
+# Directory for date-wise log files
+log_dir = "logs"
+
+[browser]
+# Order in which browsers are tried when launching a new CDP session
+preferred_order = ["chrome", "edge"]
+cdp_host = "127.0.0.1"
+cdp_port = 9222
+# Isolated user-data directories so debugging does not conflict with daily browsing
+profile_dir_chrome = "~/.leavers_check/profiles/chrome"
+profile_dir_edge = "~/.leavers_check/profiles/edge"
+# Set to true (or pass --incognito) on corporate laptops to avoid SSO cookie conflicts
+incognito = false
+launch_timeout_seconds = 15
+connect_timeout_ms = 5000
+extra_args = ["--no-first-run", "--no-default-browser-check"]
+
+# Candidate executable paths (checked in order; falls back to PATH lookup)
+chrome_paths = [
+    'C:\Program Files\Google\Chrome\Application\chrome.exe',
+    'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe',
+    '%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe',
+    '%PROGRAMFILES%\Google\Chrome\Application\chrome.exe',
+]
+edge_paths = [
+    'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
+    'C:\Program Files\Microsoft\Edge\Application\msedge.exe',
+    '%LOCALAPPDATA%\Microsoft\Edge\Application\msedge.exe',
+    '%PROGRAMFILES(X86)%\Microsoft\Edge\Application\msedge.exe',
+]
+
+[systems.ukg]
+name = "UKG"
+home_url = "https://ukg-prod.example.com/wfd/home"
+# Used to find an already-open UKG tab
+url_match_keywords = ["mykronos.com", "ukg"]
+title_match_keywords = ["UKG", "Kronos", "Dimensions", "Workforce"]
+# Used to detect SSO/login screens before running automated lookups
+login_url_keywords = ["login", "microsoftonline", "okta", "adfs", "saml", "oauth"]
+# DOM selectors & timings inside UKG
+ready_selector = "#quickFind_button"
+iframe_selector = "#angularIframeSlider"
+search_input_selector = "#employeesSearchInput"
+show_search_button_selector = "#show-search-pane-button-id"
+search_button_selector = "button.search-button"
+totals_counter_selector = ".totals-counter__count"
+slat_selector = ".slats-component-slat"
+slat_name_selector = ".mainTabularData"
+drawer_ready_timeout_seconds = 35
+search_wait_ms = 2500
+
+[systems.sf]
+name = "SuccessFactors"
+home_url = "https://sf.example.com/sf/"
+url_match_keywords = ["successfactors"]
+title_match_keywords = ["SuccessFactors", "SAP SuccessFactors"]
+login_url_keywords = ["login", "microsoftonline", "accounts.sap.com", "saml", "idp", "oauth"]
+api_endpoint = "/odata/v2/restricted/_ActionSearch_/queryActionSearch"
+crb_param = "_s.crb"
+# Used when --deep-check is enabled to inspect Scenario 3 (Active in Both) event reasons
+person_search_endpoint = "/rest/foundation/search/v1/persons/$query"
+job_info_endpoint = "/rest/workforce/uiconfig/v1/configs/PPXJobInfoJobFields"
+
+[excel]
+# Cell value used to auto-detect the header row
+header_marker = "Person ID"
+date_format = "%d/%m/%Y"
+required_columns = [
+    "Person ID",
+    "First Name",
+    "Last Name",
+    "Termination Date",
+    "Legal Entity (Label)",
+    "UPN",
+]
+
+# Optional mapping of alternative column names -> canonical names above
+[excel.column_aliases]
+# "Employee ID" = "Person ID"
+
+[checker]
+# If true, always query SF even when UKG is inactive (detects Scenario 4 anomalies)
+always_check_sf = false
+# If true, fetch SF job details / event reason (e.g. New Hire / Rehire) for Scenario 3
+deep_check_scenario3 = false
+batch_delay_seconds = 0.5
+max_retries = 1
+
+[report]
+excel_filename_prefix = "Leavers_Check_Report"
+ticket_note_filename_prefix = "Ticket_Resolution_Note"
+save_ticket_note_file = true
+audit_sheet_name = "Leavers Audit"
+summary_sheet_name = "Summary"
+summary_title = "Weekly Leavers Audit Summary"
+assistant_name = "Leavers Check Assistant"
+
+[environments]
+# Default environment when --env is not specified ("prd" or "uat")
+default = "prd"
+
+[environments.prd]
+ukg_home_url = "https://ukg-prod.example.com/wfd/home"
+sf_home_url = "https://sf.example.com/sf/"
+
+[environments.uat]
+ukg_home_url = "https://ukg-uat.example.com/"
+sf_home_url = "https://sf-uat.example.com/sf/"
+always_check_sf = true
+
+[logging]
+level = "INFO"
+file_prefix = "leavers_check"
+date_format = "%Y-%m-%d"

@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "leavers-check"
+version = "2.0.0"
+description = "Automated Weekly Leavers reconciliation between UKG and SuccessFactors."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "playwright>=1.50.0",
+    "pandas>=2.2.0",
+    "openpyxl>=3.1.0",
+    "xlrd>=2.0.1",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

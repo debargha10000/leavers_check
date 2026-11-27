@@ -1,0 +1,36 @@
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Local sensitive configuration (tenant URLs, custom paths, titles)
+config.local.toml
+*.local.toml
+
+# Diagnostics & debug dumps
+diagnostics/
+
+# Runtime inputs, outputs, and logs
+input/*.xls
+input/*.xlsx
+input/*.xlsm
+reports/
+logs/
+*.xlsx
+*.xls
+!input/.gitkeep
+!reports/.gitkeep
+!logs/.gitkeep
+
+# OS / Editor / Local Scratch
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.code-profile
+decode.py
+readable.json
