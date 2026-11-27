@@ -155,13 +155,11 @@ class CDPClient:
 
         if self.ukg_page and (
             self.ukg_page.is_closed()
-            or _is_blank_url(self.ukg_page.url)
             or _url_host(self.ukg_page.url) in self.systems_cfg.other_env_ukg_hosts
         ):
             self.ukg_page = None
         if self.sf_page and (
             self.sf_page.is_closed()
-            or _is_blank_url(self.sf_page.url)
             or _url_host(self.sf_page.url) in self.systems_cfg.other_env_sf_hosts
         ):
             self.sf_page = None
@@ -360,7 +358,9 @@ class CDPClient:
             return False
 
         # 1. Microsoft / SSO account picker tile matching configured email
-        tile_key = (id(page), f"tile:{page.url}")
+        parsed_login = urlparse(page.url or "")
+        login_scope = f"{parsed_login.netloc}{parsed_login.path}".lower()
+        tile_key = (id(page), f"tile:{login_scope}")
         if tile_key not in self._submitted_prompts:
             tile_selectors = [
                 f'[data-test-id="{email}"]',
@@ -381,7 +381,7 @@ class CDPClient:
                     continue
 
         # 2. Email / username input field
-        email_key = (id(page), f"email:{page.url}")
+        email_key = (id(page), f"email:{login_scope}")
         if email_key in self._submitted_prompts:
             return False
 

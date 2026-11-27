@@ -139,7 +139,8 @@ class LeaversChecker:
                     ev_label = _safe_str(job_res.get("event_reason_label"))
                     ev_code = _safe_str(job_res.get("event_reason_code"))
                     if ev_label or ev_code:
-                        ev_str = f"{ev_label} ({ev_code})" if (ev_label and ev_code) else (ev_label or ev_code)
+                        ev_str = f"{ev_label} [{ev_code}]" if (ev_label and ev_code) else (ev_label or ev_code)
+                        scenario_desc = f"Active in Both (SF Event: {ev_str})"
                         action_required = f"Verified in SF ({ev_str}) - Confirm no UKG termination needed"
                 else:
                     sf_job_info = f"Deep-check failed: {job_res.get('error', 'Unknown error')}"

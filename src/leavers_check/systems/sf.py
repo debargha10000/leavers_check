@@ -181,21 +181,37 @@ class SFClient:
                     };
 
                     try {
-                        const searchParams = new URLSearchParams({
-                            '$search': personId,
-                            '$filter': 'isActive in (true,false)',
-                            '$select': [
-                                'name', 'loginName', 'title', 'assignmentUUID', 'assignmentId',
-                                'personUUID', 'photoViewable', 'isActive', 'isContingentWorker',
-                                'hasMultipleEmployment', 'hasGlobalAssignment'
-                            ].join(',')
+                        const rawBody =
+                            `$search=${encodeURIComponent(personId)}` +
+                            `&$filter=isActive in (true,false)` +
+                            `&$select=name,loginName,title,assignmentUUID,assignmentId,personUUID,photoViewable,isActive,isContingentWorker,hasMultipleEmployment,hasGlobalAssignment`;
+
+                        let searchResp = await fetch(searchEndpoint, {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                                'Accept': 'application/json',
+                                'X-Requested-With': 'XMLHttpRequest'
+                            },
+                            body: rawBody
                         });
-                        const searchResp = await fetch(`${searchEndpoint}?${searchParams.toString()}`, {
-                            method: 'GET',
-                            headers
-                        });
+                        if (searchResp.status === 415 || searchResp.status === 500) {
+                            searchResp = await fetch(searchEndpoint, {
+                                method: 'POST',
+                                headers: {
+                                    'Content-Type': 'text/plain; charset=UTF-8',
+                                    'Accept': 'application/json',
+                                    'X-Requested-With': 'XMLHttpRequest'
+                                },
+                                body: rawBody
+                            });
+                        }
                         if (!searchResp.ok) {
-                            return { ok: false, error: `Person search HTTP ${searchResp.status}` };
+                            const errBody = (await searchResp.text()).slice(0, 200);
+                            return {
+                                ok: false,
+                                error: `Person search HTTP ${searchResp.status}${errBody ? ': ' + errBody : ''}`
+                            };
                         }
                         const searchCT = searchResp.headers.get('content-type') || '';
                         if (!searchCT.toLowerCase().includes('json')) {
@@ -207,11 +223,11 @@ class SFClient:
                             return { ok: false, error: 'No matching person record found in foundation search' };
                         }
 
-                        // Prefer exact assignmentId match & active record
+                        // Prefer active record matching searched ID, then any active assignment
                         const match =
                             persons.find(p => String(p.assignmentId || '') === String(personId) && p.isActive) ||
-                            persons.find(p => String(p.assignmentId || '') === String(personId)) ||
                             persons.find(p => p.isActive) ||
+                            persons.find(p => String(p.assignmentId || '') === String(personId)) ||
                             persons[0];
 
                         const assignmentUUID = match.assignmentUUID;
@@ -219,12 +235,11 @@ class SFClient:
                             return { ok: false, error: 'Missing assignmentUUID in person search response' };
                         }
 
-                        const jobParams = new URLSearchParams({
-                            'assignmentId': assignmentUUID,
-                            '$at': asOfDate,
-                            '$expand': 'jobDetails($select=*;selectWhen=notNull($top=7)),pendingApprovals($expand=jobDetails($select=*;$count=true))'
-                        });
-                        const jobResp = await fetch(`${jobInfoEndpoint}?${jobParams.toString()}`, {
+                        const jobUrl =
+                            `${jobInfoEndpoint}?assignmentId=${encodeURIComponent(assignmentUUID)}` +
+                            `&$at=${encodeURIComponent(asOfDate)}` +
+                            `&$expand=jobDetails($select=*;selectWhen=notNull($top=7)),pendingApprovals($expand=jobDetails($select=*;$count=true))`;
+                        const jobResp = await fetch(jobUrl, {
                             method: 'GET',
                             headers
                         });
@@ -236,7 +251,28 @@ class SFClient:
                             return { ok: false, error: 'Non-JSON job info response' };
                         }
                         const jobJson = await jobResp.json();
-                        return { ok: true, person: match, jobData: jobJson?.['$data'] || {} };
+                        let jobData = jobJson?.['$data'] || jobJson?.d || jobJson || {};
+                        if (!(jobData.jobDetails && jobData.jobDetails.length)) {
+                            // Fallback to WorkforceAssignment endpoint if UI config returned no jobDetails
+                            try {
+                                const assignUrl = `/rest/workforce/v1/assignments/${encodeURIComponent(assignmentUUID)}?$at=${encodeURIComponent(asOfDate)}&$expand=jobDetails($select=*)`;
+                                const assignResp = await fetch(assignUrl, { method: 'GET', headers });
+                                if (assignResp.ok && (assignResp.headers.get('content-type') || '').toLowerCase().includes('json')) {
+                                    const assignJson = await assignResp.json();
+                                    const assignData = assignJson?.['$data'] || assignJson?.d || assignJson || {};
+                                    if (assignData.jobDetails && assignData.jobDetails.length) {
+                                        jobData = assignData;
+                                    }
+                                }
+                            } catch (_) {}
+                        }
+                        return {
+                            ok: true,
+                            person: match,
+                            totalAssignments: persons.length,
+                            jobData,
+                            rawJobKeys: Object.keys(jobJson || {})
+                        };
                     } catch (err) {
                         return { ok: false, error: String(err) };
                     }
@@ -256,23 +292,40 @@ class SFClient:
             person = res.get("person", {})
             job_data = res.get("jobData", {})
             job_details_list = job_data.get("jobDetails") or []
+            if not job_details_list:
+                logger.debug(
+                    "SF jobDetails empty for %s (assignmentUUID=%s, rawJobKeys=%s, jobDataKeys=%s)",
+                    person_id,
+                    person.get("assignmentUUID"),
+                    res.get("rawJobKeys"),
+                    list(job_data.keys()),
+                )
             latest_job = job_details_list[0] if job_details_list else {}
 
+            assignment_id = str(person.get("assignmentId") or "").strip()
             event_detail = latest_job.get("eventReasonDetail") or {}
             event_code = event_detail.get("code") or ""
             event_label = event_detail.get("label") or ""
             job_title = latest_job.get("jobTitle") or (latest_job.get("jobCodeDetail") or {}).get("label") or ""
+            job_family = (latest_job.get("customString3Detail") or {}).get("label") or ""
             manager_name = (latest_job.get("managerIdDetail") or {}).get("displayName") or ""
             country = (latest_job.get("countryOfCompanyDetail") or {}).get("label") or latest_job.get("countryCode") or ""
             pay_grade = (latest_job.get("payGradeDetail") or {}).get("code") or ""
-            pending_count = int((job_data.get("pendingApprovals") or {}).get("jobDetails@count", 0) or 0)
+
+            pending_obj = job_data.get("pendingApprovals") or {}
+            pending_items = pending_obj.get("jobDetails") or []
+            pending_count = int(pending_obj.get("jobDetails@count", len(pending_items)) or 0)
 
             parts: list[str] = []
             if event_label or event_code:
                 ev = f"{event_label} ({event_code})" if (event_label and event_code) else (event_label or event_code)
                 parts.append(f"Event Reason: {ev}")
+            if assignment_id and assignment_id != str(person_id).strip():
+                parts.append(f"Active Assignment ID: {assignment_id} (searched {person_id})")
             if job_title:
                 parts.append(f"Title: {job_title}")
+            if job_family:
+                parts.append(f"Job Family: {job_family}")
             if manager_name:
                 parts.append(f"Manager: {manager_name}")
             if country:
@@ -286,15 +339,19 @@ class SFClient:
             if person.get("hasGlobalAssignment"):
                 parts.append("Global Assignment")
             if pending_count > 0:
-                parts.append(f"Pending Approvals: {pending_count}")
+                pending_labels = [str(p.get("label") or "Pending") for p in pending_items[:2]]
+                parts.append(f"Pending Approvals ({pending_count}): {', '.join(pending_labels)}")
 
             return {
                 "ok": True,
-                "assignment_id": person.get("assignmentId"),
+                "assignment_id": assignment_id or None,
                 "assignment_uuid": person.get("assignmentUUID"),
+                "person_id_internal": person.get("personId"),
+                "total_assignments": res.get("totalAssignments", 1),
                 "event_reason_code": event_code,
                 "event_reason_label": event_label,
                 "job_title": job_title,
+                "job_family": job_family,
                 "manager_name": manager_name,
                 "country": country,
                 "pay_grade": pay_grade,
@@ -302,6 +359,8 @@ class SFClient:
                 "has_multiple_employment": bool(person.get("hasMultipleEmployment")),
                 "has_global_assignment": bool(person.get("hasGlobalAssignment")),
                 "pending_approvals_count": pending_count,
+                "job_details_count": len(job_details_list),
+                "raw_job_keys": res.get("rawJobKeys", []),
                 "summary": " | ".join(parts) if parts else "Active assignment found (no job event details)",
                 "error": None,
             }

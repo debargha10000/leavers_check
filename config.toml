@@ -26,7 +26,7 @@ cdp_port = 9222
 profile_dir_chrome = "~/.leavers_check/profiles/chrome"
 profile_dir_edge = "~/.leavers_check/profiles/edge"
 # Set to true (or pass --incognito) on corporate laptops to avoid SSO cookie conflicts
-incognito = true
+incognito = false
 # Set to true to close browser tabs/windows opened by this run on completion or abort
 close_browser_on_exit = true
 launch_timeout_seconds = 15
@@ -108,7 +108,7 @@ required_columns = [
 # If true, always query SF even when UKG is inactive (detects Scenario 4 anomalies)
 always_check_sf = false
 # If true, fetch SF job details / event reason (e.g. New Hire / Rehire) for Scenario 3
-deep_check_scenario3 = false
+deep_check_scenario3 = true
 batch_delay_seconds = 0.5
 max_retries = 1
 

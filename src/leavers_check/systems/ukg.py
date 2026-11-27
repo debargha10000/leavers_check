@@ -113,13 +113,16 @@ class UKGClient:
             found_name = None
             found_id = None
             if is_active and slat_count > 0:
-                first_slat = slats.first
-                name_elem = first_slat.locator(self.cfg.slat_name_selector)
+                matching_slats = slats.filter(has_text=person_id)
+                target_slat = (
+                    matching_slats.first if await matching_slats.count() > 0 else slats.first
+                )
+                name_elem = target_slat.locator(self.cfg.slat_name_selector)
                 if await name_elem.count() > 0 and await name_elem.first.is_visible():
                     found_name = (await name_elem.first.inner_text()).strip()
 
-                id_elem = first_slat.locator("[title]").filter(has_text=person_id)
-                if await id_elem.count() > 0:
+                id_elem = target_slat.locator("[title]").filter(has_text=person_id)
+                if await id_elem.count() > 0 or await matching_slats.count() > 0:
                     found_id = person_id
 
             return {

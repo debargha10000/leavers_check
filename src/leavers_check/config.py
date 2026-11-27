@@ -382,7 +382,7 @@ def load_config(
     checker_raw = _section(raw, "checker")
     checker = CheckerConfig(
         always_check_sf=bool(checker_raw.get("always_check_sf", False)),
-        deep_check_scenario3=bool(checker_raw.get("deep_check_scenario3", False)),
+        deep_check_scenario3=bool(checker_raw.get("deep_check_scenario3", True)),
         batch_delay_seconds=float(checker_raw.get("batch_delay_seconds", 0.5)),
         max_retries=int(checker_raw.get("max_retries", 1)),
     )

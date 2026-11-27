@@ -110,6 +110,7 @@ class TestLeaversChecker(unittest.TestCase):
         self.assertIn("Inactive in UKG & Inactive in SF", results[6]["Scenario Description"])
         self.assertEqual(results[1]["Scenario"], "Scenario 2")
         self.assertEqual(results[2]["Scenario"], "Scenario 3")
+        self.assertIn("New Hire [HIRNEW]", results[2]["Scenario Description"])
         self.assertIn("HIRNEW", results[2]["SF Job Info"])
         self.assertEqual(results[3]["Scenario"], "Scenario 4")
         # UKG timeout must NOT be masked as Scenario 1
