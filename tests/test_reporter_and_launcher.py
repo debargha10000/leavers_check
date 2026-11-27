@@ -12,9 +12,9 @@ from openpyxl import load_workbook
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from leavers_check.browser.cdp_client import _is_blank_url
+from leavers_check.browser.cdp_client import CDPClient, _is_blank_url
 from leavers_check.browser.launcher import discover_browser, ensure_browser_running
-from leavers_check.config import BrowserConfig, ReportConfig
+from leavers_check.config import BrowserConfig, CredentialsConfig, ReportConfig, SystemsConfig, SFConfig, UKGConfig
 from leavers_check.io.reporter import LeaversReporter
 
 
@@ -199,6 +199,60 @@ class TestReporterAndLauncher(unittest.TestCase):
         self.assertTrue(_is_blank_url("about:blank"))
         self.assertTrue(_is_blank_url("chrome://newtab/"))
         self.assertFalse(_is_blank_url("https://ukg-uat.example.com/"))
+
+    def test_cleanup_closes_opened_pages_when_configured(self) -> None:
+        class FakePage:
+            def __init__(self) -> None:
+                self.closed = False
+
+            def is_closed(self) -> bool:
+                return self.closed
+
+            async def close(self) -> None:
+                self.closed = True
+
+        class FakeContext:
+            def __init__(self) -> None:
+                self.closed = False
+
+            async def close(self) -> None:
+                self.closed = True
+
+        b_cfg = BrowserConfig(
+            preferred_order=["edge"],
+            cdp_host="127.0.0.1",
+            cdp_port=9222,
+            profile_dir_chrome=Path("."),
+            profile_dir_edge=Path("."),
+            incognito=False,
+            launch_timeout_seconds=5,
+            connect_timeout_ms=5000,
+            extra_args=[],
+            chrome_paths=[],
+            edge_paths=[],
+            close_browser_on_exit=True,
+        )
+        s_cfg = SystemsConfig(
+            ukg=UKGConfig("UKG", "https://ukg.example.com", [], [], [], "", "", "", "", "", "", "", "", 5, 500),
+            sf=SFConfig("SF", "https://sf.example.com", [], [], [], "", "", "", ""),
+        )
+        cdp = CDPClient(b_cfg, s_cfg, CredentialsConfig(email="user@example.com"))
+        fake_page = FakePage()
+        fake_ctx = FakeContext()
+        cdp.opened_pages.append(fake_page)  # type: ignore[arg-type]
+        cdp.created_context = fake_ctx  # type: ignore[assignment]
+
+        coro = cdp.cleanup(close_opened=True, close_browser_process=False)
+        try:
+            coro.send(None)
+        except StopIteration:
+            pass
+        finally:
+            coro.close()
+
+        self.assertTrue(fake_page.closed)
+        self.assertTrue(fake_ctx.closed)
+        self.assertEqual(cdp.opened_pages, [])
 
 
 if __name__ == "__main__":

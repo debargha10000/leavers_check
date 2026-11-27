@@ -42,6 +42,14 @@ class PathsConfig:
 
 
 @dataclass(slots=True)
+class CredentialsConfig:
+    """Optional SSO prefill settings (keep actual values in gitignored config.local.toml)."""
+
+    email: str = ""
+    auto_fill_sso: bool = True
+
+
+@dataclass(slots=True)
 class BrowserConfig:
     """Browser discovery and Chrome DevTools Protocol (CDP) settings."""
 
@@ -56,6 +64,7 @@ class BrowserConfig:
     extra_args: list[str]
     chrome_paths: list[str]
     edge_paths: list[str]
+    close_browser_on_exit: bool = False
 
     @property
     def cdp_url(self) -> str:
@@ -97,6 +106,16 @@ class SFConfig:
     crb_param: str
     person_search_endpoint: str
     job_info_endpoint: str
+    company_id: str = ""
+    company_id_selectors: list[str] = field(
+        default_factory=lambda: [
+            'input[name="company"]',
+            'input[name="companyId"]',
+            "#companyId",
+            'input[placeholder*="Company" i]',
+            'input[aria-label*="Company" i]',
+        ]
+    )
 
 
 @dataclass(slots=True)
@@ -164,6 +183,7 @@ class AppConfig:
     checker: CheckerConfig
     report: ReportConfig
     logging: LoggingConfig
+    credentials: CredentialsConfig = field(default_factory=CredentialsConfig)
 
 
 def _section(data: dict[str, Any], *keys: str) -> dict[str, Any]:
@@ -256,6 +276,7 @@ def load_config(
             path_anchor,
         ),
         incognito=bool(browser_raw.get("incognito", False)),
+        close_browser_on_exit=bool(browser_raw.get("close_browser_on_exit", False)),
         launch_timeout_seconds=int(browser_raw.get("launch_timeout_seconds", 15)),
         connect_timeout_ms=int(browser_raw.get("connect_timeout_ms", 5000)),
         extra_args=list(
@@ -315,6 +336,25 @@ def load_config(
                 "/rest/workforce/uiconfig/v1/configs/PPXJobInfoJobFields",
             )
         ),
+        company_id=str(sf_raw.get("company_id", "")),
+        company_id_selectors=list(
+            sf_raw.get(
+                "company_id_selectors",
+                [
+                    'input[name="company"]',
+                    'input[name="companyId"]',
+                    "#companyId",
+                    'input[placeholder*="Company" i]',
+                    'input[aria-label*="Company" i]',
+                ],
+            )
+        ),
+    )
+
+    creds_raw = _section(raw, "credentials")
+    credentials = CredentialsConfig(
+        email=str(creds_raw.get("email", "")).strip(),
+        auto_fill_sso=bool(creds_raw.get("auto_fill_sso", True)),
     )
 
     excel_raw = _section(raw, "excel")
@@ -387,6 +427,8 @@ def load_config(
             ukg.home_url = str(env_override["ukg_home_url"])
         if "sf_home_url" in env_override:
             sf.home_url = str(env_override["sf_home_url"])
+        if "sf_company_id" in env_override:
+            sf.company_id = str(env_override["sf_company_id"]).strip()
         if "ukg_url_match_keywords" in env_override:
             ukg.url_match_keywords = list(env_override["ukg_url_match_keywords"])
         if "sf_url_match_keywords" in env_override:
@@ -424,4 +466,5 @@ def load_config(
         checker=checker,
         report=report,
         logging=logging_cfg,
+        credentials=credentials,
     )

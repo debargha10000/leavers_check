@@ -24,7 +24,7 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(cfg.paths.input_dir, (project_root / "input").resolve())
         self.assertEqual(cfg.paths.output_dir, (project_root / "reports").resolve())
         self.assertEqual(cfg.paths.log_dir, (project_root / "logs").resolve())
-        self.assertEqual(cfg.browser.preferred_order, ["edge", "chrome"])
+        self.assertEqual(cfg.browser.preferred_order, ["chrome", "edge"])
         self.assertEqual(cfg.browser.cdp_port, 9222)
         self.assertIn("Person ID", cfg.excel.required_columns)
         self.assertEqual(cfg.active_env, "prd")
@@ -82,9 +82,16 @@ ukg_home_url = "https://prod.example.com/"
             local_file = tmp_path / "config.local.toml"
             local_file.write_text(
                 """
+[credentials]
+email = "user@example.com"
+
 [browser]
 preferred_order = ["edge", "chrome"]
 incognito = true
+close_browser_on_exit = true
+
+[environments.prd]
+sf_company_id = "acme_co"
 """,
                 encoding="utf-8",
             )
@@ -95,6 +102,9 @@ incognito = true
             self.assertEqual(cfg.paths.output_dir, (tmp_path / "my_out").resolve())
             self.assertEqual(cfg.browser.preferred_order, ["edge", "chrome"])
             self.assertTrue(cfg.browser.incognito)
+            self.assertTrue(cfg.browser.close_browser_on_exit)
+            self.assertEqual(cfg.credentials.email, "user@example.com")
+            self.assertEqual(cfg.systems.sf.company_id, "acme_co")
             self.assertEqual(cfg.browser.cdp_port, 9333)
             self.assertEqual(cfg.browser.cdp_url, "http://127.0.0.1:9333")
 

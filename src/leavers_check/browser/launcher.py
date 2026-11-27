@@ -27,6 +27,16 @@ class BrowserCandidate:
     profile_dir: Path
 
 
+@dataclass(frozen=True, slots=True)
+class BrowserSessionInfo:
+    """Result of ensuring a CDP browser session is running."""
+
+    launched: bool
+    pid: int | None
+    kind: str
+    port: int
+
+
 def is_cdp_port_open(host: str, port: int, timeout: float = 1.0) -> bool:
     """Return True if a TCP listener is accepting connections on host:port."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -104,7 +114,27 @@ def discover_browser(cfg: BrowserConfig) -> BrowserCandidate:
     )
 
 
-def ensure_browser_running(cfg: BrowserConfig, auto_launch: bool = True) -> bool:
+def terminate_browser_process(pid: int | None) -> None:
+    """Best-effort synchronous termination of a browser process launched by this script."""
+    if not pid:
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/PID", str(pid), "/T", "/F"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
+            )
+        else:
+            os.kill(pid, 15)
+        logger.info("Closed launched browser process (PID=%d).", pid)
+    except Exception as exc:
+        logger.debug("Could not terminate browser PID=%s: %s", pid, exc)
+
+
+def ensure_browser_session(cfg: BrowserConfig, auto_launch: bool = True) -> BrowserSessionInfo:
     """
     Ensure the preferred Chromium browser is listening on a CDP port.
 
@@ -112,10 +142,6 @@ def ensure_browser_running(cfg: BrowserConfig, auto_launch: bool = True) -> bool
     on 9222 when Edge is preferred) or when `cfg.incognito` is enabled and `cfg.cdp_port`
     is occupied by a non-incognito session, automatically selects a dedicated port so
     existing browser windows do not have to be closed manually.
-
-    Returns:
-        True if a new browser process was launched, False if an existing compatible session
-        was reused.
     """
     candidate = discover_browser(cfg)
     target_port = cfg.cdp_port
@@ -135,20 +161,22 @@ def ensure_browser_running(cfg: BrowserConfig, auto_launch: bool = True) -> bool
                         candidate.kind.title(),
                         cfg.cdp_url,
                     )
-                    return False
+                    return BrowserSessionInfo(
+                        launched=False, pid=None, kind=candidate.kind, port=incognito_port
+                    )
                 target_port = _find_free_port(cfg.cdp_host, incognito_port + 1)
             else:
                 target_port = incognito_port
-            cfg.cdp_port = target_port
             logger.info(
                 "Port %d is already in use; launching fresh Incognito %s on port %d.",
-                cfg.cdp_port if target_port == cfg.cdp_port else target_port,
+                cfg.cdp_port,
                 candidate.kind.title(),
                 target_port,
             )
+            cfg.cdp_port = target_port
         elif running_kind is None or running_kind == candidate.kind:
             logger.info("Reusing existing %s CDP session at %s.", candidate.kind.title(), cfg.cdp_url)
-            return False
+            return BrowserSessionInfo(launched=False, pid=None, kind=candidate.kind, port=target_port)
         else:
             # Configured browser changed (e.g. switched from Chrome to Edge) without closing Chrome
             alt_port = cfg.cdp_port + 1
@@ -163,7 +191,9 @@ def ensure_browser_running(cfg: BrowserConfig, auto_launch: bool = True) -> bool
                         candidate.kind.title(),
                         cfg.cdp_url,
                     )
-                    return False
+                    return BrowserSessionInfo(
+                        launched=False, pid=None, kind=candidate.kind, port=alt_port
+                    )
                 target_port = _find_free_port(cfg.cdp_host, alt_port + 1)
             else:
                 target_port = alt_port
@@ -215,13 +245,15 @@ def ensure_browser_running(cfg: BrowserConfig, auto_launch: bool = True) -> bool
     else:
         popen_kwargs["start_new_session"] = True
 
-    subprocess.Popen(cmd, **popen_kwargs)  # type: ignore[arg-type]
+    proc = subprocess.Popen(cmd, **popen_kwargs)  # type: ignore[arg-type]
 
     deadline = time.monotonic() + cfg.launch_timeout_seconds
     while time.monotonic() < deadline:
         if is_cdp_port_open(cfg.cdp_host, target_port, timeout=0.5):
-            logger.info("%s CDP port %d is ready.", candidate.kind.title(), target_port)
-            return True
+            logger.info("%s CDP port %d is ready (PID=%d).", candidate.kind.title(), target_port, proc.pid)
+            return BrowserSessionInfo(
+                launched=True, pid=proc.pid, kind=candidate.kind, port=target_port
+            )
         time.sleep(0.5)
 
     raise TimeoutError(
@@ -229,3 +261,8 @@ def ensure_browser_running(cfg: BrowserConfig, auto_launch: bool = True) -> bool
         f"did not open within {cfg.launch_timeout_seconds}s. Verify no stale browser process "
         "is holding the profile lock."
     )
+
+
+def ensure_browser_running(cfg: BrowserConfig, auto_launch: bool = True) -> bool:
+    """Backward-compatible wrapper returning True if a new browser process was launched."""
+    return ensure_browser_session(cfg, auto_launch=auto_launch).launched

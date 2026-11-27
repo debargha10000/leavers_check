@@ -1,4 +1,4 @@
-"""CDP session manager: connects to browser, opens/matches tabs, and verifies login."""
+"""CDP session manager: connects to browser, opens/matches tabs, assists login, and cleans up."""
 
 from __future__ import annotations
 
@@ -9,7 +9,13 @@ from urllib.parse import urlparse
 
 from playwright.async_api import Browser, BrowserContext, Page, Playwright, async_playwright
 
-from leavers_check.config import BrowserConfig, SFConfig, SystemsConfig, UKGConfig
+from leavers_check.config import (
+    BrowserConfig,
+    CredentialsConfig,
+    SFConfig,
+    SystemsConfig,
+    UKGConfig,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -38,14 +44,24 @@ def _url_host(url: str | None) -> str:
 class CDPClient:
     """Manages a Playwright CDP connection and the target application tabs."""
 
-    def __init__(self, browser_cfg: BrowserConfig, systems_cfg: SystemsConfig):
+    def __init__(
+        self,
+        browser_cfg: BrowserConfig,
+        systems_cfg: SystemsConfig,
+        credentials_cfg: CredentialsConfig | None = None,
+    ):
         self.browser_cfg = browser_cfg
         self.systems_cfg = systems_cfg
+        self.credentials_cfg = credentials_cfg or CredentialsConfig()
         self.playwright: Playwright | None = None
         self.browser: Browser | None = None
         self.context: BrowserContext | None = None
+        self.created_context: BrowserContext | None = None
+        self.opened_pages: list[Page] = []
         self.ukg_page: Page | None = None
         self.sf_page: Page | None = None
+        self._submitted_prompts: set[tuple[int, str]] = set()
+        self._browser_closed: bool = False
 
     async def connect(self) -> None:
         """Connect over CDP to the running browser and locate any already-open tabs."""
@@ -67,23 +83,17 @@ class CDPClient:
 
         if self.browser_cfg.incognito:
             # Over CDP, contexts[0] is Chromium's default non-incognito profile.
-            # Prefer an existing secondary/OTR context if present, otherwise create a fresh
+            # Prefer an existing secondary/OTR context if present; otherwise create a fresh
             # isolated Incognito context via Target.createBrowserContext.
             if len(self.browser.contexts) > 1:
                 self.context = self.browser.contexts[-1]
-            elif self.browser.contexts[0].pages:
-                # Re-use only if it already holds pages in an incognito-launched instance;
-                # otherwise spawn a guaranteed isolated context.
-                has_app_tab = any(
-                    not _is_blank_url(p.url) for p in self.browser.contexts[0].pages
-                )
-                self.context = (
-                    self.browser.contexts[0]
-                    if has_app_tab
-                    else await self.browser.new_context()
-                )
+            elif self.browser.contexts[0].pages and any(
+                not _is_blank_url(p.url) for p in self.browser.contexts[0].pages
+            ):
+                self.context = self.browser.contexts[0]
             else:
-                self.context = await self.browser.new_context()
+                self.created_context = await self.browser.new_context()
+                self.context = self.created_context
         else:
             self.context = self.browser.contexts[0]
 
@@ -113,7 +123,6 @@ class CDPClient:
         if expected_host and not expected_host.endswith(".example.com"):
             if page_host == expected_host:
                 return True
-            # If the page is already on a known system domain that is NOT this environment's host, reject it
             if _matches_keywords(page.url, url_keywords):
                 return False
             return False
@@ -196,6 +205,10 @@ class CDPClient:
                 "FOUND" if self.sf_page else "NOT FOUND",
             )
 
+    def _track_opened_page(self, page: Page) -> None:
+        if page not in self.opened_pages:
+            self.opened_pages.append(page)
+
     async def _navigate_tab(self, page: Page, name: str, url: str) -> Page:
         """Navigate an existing or newly opened tab, retrying once if stuck on about:blank."""
         for attempt in range(2):
@@ -217,7 +230,6 @@ class CDPClient:
         if not self.context:
             raise RuntimeError("Browser context is not initialized.")
         logger.info("Opening %s tab: %s", name, url)
-        # Reuse an unassigned blank tab (e.g. initial new-tab page) instead of leaving empty tabs around
         reusable = next(
             (
                 p
@@ -230,6 +242,7 @@ class CDPClient:
             None,
         )
         page = reusable if reusable is not None else await self.context.new_page()
+        self._track_opened_page(page)
         return await self._navigate_tab(page, name, url)
 
     async def _ensure_system_tab(self, attr_name: str, name: str, home_url: str) -> Page:
@@ -246,6 +259,7 @@ class CDPClient:
 
         if stale_blank is not None:
             logger.info("Re-navigating blank %s tab to %s", name, home_url)
+            self._track_opened_page(stale_blank)
             navigated = await self._navigate_tab(stale_blank, name, home_url)
             setattr(self, attr_name, navigated)
             return navigated
@@ -272,6 +286,162 @@ class CDPClient:
             await self.ensure_ukg_tab()
         if open_sf:
             await self.ensure_sf_tab()
+
+    async def _try_sf_company_id(self, page: Page) -> bool:
+        """Fill and submit the SuccessFactors Company ID prompt if configured and visible."""
+        company_id = self.systems_cfg.sf.company_id.strip()
+        if not company_id or page.is_closed():
+            return False
+
+        key = (id(page), f"company:{page.url}")
+        if key in self._submitted_prompts:
+            return False
+
+        selectors = list(self.systems_cfg.sf.company_id_selectors)
+        target_input = None
+        for sel in selectors:
+            loc = page.locator(sel).first
+            try:
+                if await loc.is_visible():
+                    target_input = loc
+                    break
+            except Exception:
+                continue
+
+        # Fallback: page text asks for "Company ID" and shows a single empty text input
+        if target_input is None:
+            try:
+                body_text = (await page.locator("body").inner_text(timeout=1500)).lower()
+                if "company id" in body_text:
+                    text_inputs = page.locator('input[type="text"], input:not([type])')
+                    if await text_inputs.count() == 1 and await text_inputs.first.is_visible():
+                        target_input = text_inputs.first
+            except Exception:
+                pass
+
+        if target_input is None:
+            return False
+
+        try:
+            current_val = (await target_input.input_value()).strip()
+            if current_val and current_val.lower() != company_id.lower():
+                await target_input.fill("")
+            if not current_val or current_val.lower() != company_id.lower():
+                await target_input.fill(company_id)
+
+            logger.info("Auto-filling SuccessFactors Company ID '%s'...", company_id)
+            self._submitted_prompts.add(key)
+
+            submit_btn = page.locator(
+                'button[type="submit"], input[type="submit"], button:has-text("Submit"), button:has-text("Continue")'
+            ).first
+            if await submit_btn.is_visible():
+                await submit_btn.click()
+            else:
+                await target_input.press("Enter")
+
+            await asyncio.sleep(2.0)
+            return True
+        except Exception as exc:
+            logger.debug("SF Company ID auto-fill skipped/failed: %s", exc)
+            return False
+
+    async def _try_sso_email_prefill(self, page: Page, login_keywords: list[str]) -> bool:
+        """
+        Optionally select the matching account tile or fill email on SSO login screens.
+
+        Never submits passwords or MFA codes; pauses for the user to complete those.
+        """
+        email = self.credentials_cfg.email.strip()
+        if not self.credentials_cfg.auto_fill_sso or not email or page.is_closed():
+            return False
+
+        if not _matches_keywords(page.url, login_keywords):
+            return False
+
+        # 1. Microsoft / SSO account picker tile matching configured email
+        tile_key = (id(page), f"tile:{page.url}")
+        if tile_key not in self._submitted_prompts:
+            tile_selectors = [
+                f'[data-test-id="{email}"]',
+                f'[data-test-id="{email.lower()}"]',
+                f'div.tile[role="button"]:has-text("{email}")',
+                f'[role="button"]:has-text("{email}")',
+            ]
+            for sel in tile_selectors:
+                try:
+                    tile = page.locator(sel).first
+                    if await tile.is_visible():
+                        logger.info("Selecting SSO account tile for %s...", email)
+                        self._submitted_prompts.add(tile_key)
+                        await tile.click()
+                        await asyncio.sleep(1.5)
+                        return True
+                except Exception:
+                    continue
+
+        # 2. Email / username input field
+        email_key = (id(page), f"email:{page.url}")
+        if email_key in self._submitted_prompts:
+            return False
+
+        # Do not auto-resubmit if an error banner is already shown
+        try:
+            err_loc = page.locator('#usernameError, .alert-error, [role="alert"]').first
+            if await err_loc.is_visible():
+                return False
+        except Exception:
+            pass
+
+        email_selectors = [
+            'input[name="loginfmt"]',
+            "#i0116",
+            'input[type="email"]',
+            'input[name="j_username"]',
+            'input[name="username"]',
+            'input[placeholder*="Email" i]',
+        ]
+        for sel in email_selectors:
+            try:
+                inp = page.locator(sel).first
+                if await inp.is_visible():
+                    existing = (await inp.input_value()).strip()
+                    if not existing:
+                        await inp.fill(email)
+                    elif existing.lower() != email.lower():
+                        await inp.fill(email)
+                    else:
+                        # Already populated; do not spam Enter if user is editing
+                        return False
+
+                    logger.info("Auto-filling SSO email '%s'...", email)
+                    self._submitted_prompts.add(email_key)
+                    next_btn = page.locator(
+                        '#idSIButton9, input[type="submit"], button[type="submit"], button:has-text("Next")'
+                    ).first
+                    if await next_btn.is_visible():
+                        await next_btn.click()
+                    else:
+                        await inp.press("Enter")
+                    await asyncio.sleep(1.5)
+                    return True
+            except Exception:
+                continue
+
+        return False
+
+    async def _assist_login_prompts(self, require_ukg: bool, require_sf: bool) -> None:
+        """Attempt configured SF Company ID and SSO email prefill on pending auth pages."""
+        if require_sf and self.sf_page and not self.sf_page.is_closed():
+            acted = await self._try_sf_company_id(self.sf_page)
+            if acted:
+                await asyncio.sleep(1.0)
+            await self._try_sso_email_prefill(self.sf_page, self.systems_cfg.sf.login_url_keywords)
+
+        if require_ukg and self.ukg_page and not self.ukg_page.is_closed():
+            await self._try_sso_email_prefill(
+                self.ukg_page, self.systems_cfg.ukg.login_url_keywords
+            )
 
     async def is_ukg_authenticated(self) -> tuple[bool, str]:
         """Check whether the UKG tab is past SSO/login and displays the workspace UI."""
@@ -384,14 +554,15 @@ class CDPClient:
 
     async def ensure_authenticated(self, require_ukg: bool = True, require_sf: bool = True) -> None:
         """
-        Verify required systems are logged in; if not, prompt the user interactively.
+        Verify required systems are logged in; assist with Company ID/email prefill and prompt user.
 
-        Brings the unauthenticated tab to the front so the user can complete SSO/MFA
+        Brings the unauthenticated tab to the front so the user can complete password/MFA
         directly in the browser window, re-scans tabs, and polls briefly for redirects.
         """
         await self.ensure_required_tabs(open_ukg=require_ukg, open_sf=require_sf)
 
         while True:
+            await self._assist_login_prompts(require_ukg, require_sf)
             pending = await self._collect_pending_auth(require_ukg, require_sf)
             if not pending:
                 logger.info("All required browser sessions are authenticated and ready.")
@@ -402,7 +573,7 @@ class CDPClient:
             print("=" * 70)
             for name, reason, _ in pending:
                 print(f"  - {name}: {reason}")
-            print("\nPlease complete login (SSO/MFA) in the opened browser window.")
+            print("\nPlease complete login (password / SSO / MFA) in the opened browser window.")
 
             first_page = pending[0][2]
             if first_page and not first_page.is_closed():
@@ -416,16 +587,59 @@ class CDPClient:
                 raise RuntimeError("User aborted during browser login verification.")
 
             for _ in range(5):
+                await self._assist_login_prompts(require_ukg, require_sf)
                 pending = await self._collect_pending_auth(require_ukg, require_sf)
                 if not pending:
                     logger.info("All required browser sessions are authenticated and ready.")
                     return
                 await asyncio.sleep(1.0)
 
+    async def cleanup(
+        self,
+        close_opened: bool = False,
+        close_browser_process: bool = False,
+    ) -> None:
+        """
+        Close opened tabs/contexts (if configured) and disconnect Playwright cleanly.
+
+        Args:
+            close_opened: Close tabs and any Incognito context created during this run.
+            close_browser_process: Also send CDP `Browser.close` when this script launched
+                the browser process itself.
+        """
+        if close_opened:
+            for page in list(self.opened_pages):
+                try:
+                    if not page.is_closed():
+                        await page.close()
+                except Exception:
+                    pass
+            self.opened_pages.clear()
+
+            if self.created_context is not None:
+                try:
+                    await self.created_context.close()
+                except Exception:
+                    pass
+                self.created_context = None
+
+            if close_browser_process and self.browser is not None:
+                try:
+                    cdp_session = await self.browser.new_browser_cdp_session()
+                    await cdp_session.send("Browser.close")
+                    self._browser_closed = True
+                    logger.info("Sent CDP Browser.close to cleanly shut down launched browser.")
+                except Exception as exc:
+                    logger.debug("CDP Browser.close raised (expected if shutting down): %s", exc)
+
+        await self.close()
+
     async def close(self) -> None:
         """Disconnect Playwright cleanly without closing the user's browser window."""
         if self.playwright is not None:
-            await self.playwright.stop()
-            self.playwright = None
-            self.browser = None
-            self.context = None
+            try:
+                await self.playwright.stop()
+            finally:
+                self.playwright = None
+                self.browser = None
+                self.context = None

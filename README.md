@@ -33,16 +33,25 @@ pip install -r requirements.txt
 
 Example `config.local.toml`:
 ```toml
+[credentials]
+email = "you@example.com"
+auto_fill_sso = true
+
+[browser]
+close_browser_on_exit = false
+
 [environments]
 default = "prd"
 
 [environments.prd]
 ukg_home_url = "https://your-ukg-prod.example.com/wfd/home"
 sf_home_url = "https://your-sf-prod.example.com/sf/"
+sf_company_id = "your_company_id"
 
 [environments.uat]
 ukg_home_url = "https://your-ukg-uat.example.com/"
 sf_home_url = "https://your-sf-uat.example.com/sf/"
+sf_company_id = "your_company_id"
 always_check_sf = true
 ```
 
@@ -65,6 +74,7 @@ python main.py
 ```cmd
 python main.py --env uat                # Run against UAT URLs from config
 python main.py --incognito              # Launch browser in Incognito/InPrivate (helps on corporate SSO laptops)
+python main.py --close-browser          # Close opened tabs/windows on exit or Ctrl+C abort
 python main.py --test 100001            # Test a single Person ID
 python main.py --limit 5                # Evaluate only the first 5 rows
 python main.py --always-check-sf        # Also query SF when UKG is inactive (detect Scenario 4)

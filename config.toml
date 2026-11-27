@@ -26,7 +26,9 @@ cdp_port = 9222
 profile_dir_chrome = "~/.leavers_check/profiles/chrome"
 profile_dir_edge = "~/.leavers_check/profiles/edge"
 # Set to true (or pass --incognito) on corporate laptops to avoid SSO cookie conflicts
-incognito = false
+incognito = true
+# Set to true to close browser tabs/windows opened by this run on completion or abort
+close_browser_on_exit = true
 launch_timeout_seconds = 15
 connect_timeout_ms = 5000
 extra_args = ["--no-first-run", "--no-default-browser-check"]
@@ -68,6 +70,14 @@ search_wait_ms = 2500
 [systems.sf]
 name = "SuccessFactors"
 home_url = "https://sf.example.com/sf/"
+company_id = ""
+company_id_selectors = [
+    'input[name="company"]',
+    'input[name="companyId"]',
+    '#companyId',
+    'input[placeholder*="Company" i]',
+    'input[aria-label*="Company" i]',
+]
 url_match_keywords = ["successfactors"]
 title_match_keywords = ["SuccessFactors", "SAP SuccessFactors"]
 login_url_keywords = ["login", "microsoftonline", "accounts.sap.com", "saml", "idp", "oauth"]
@@ -111,6 +121,11 @@ summary_sheet_name = "Summary"
 summary_title = "Weekly Leavers Audit Summary"
 assistant_name = "Leavers Check Assistant"
 
+[credentials]
+# Set your login email in config.local.toml (gitignored) to pre-fill SSO / account pickers
+email = ""
+auto_fill_sso = false
+
 [environments]
 # Default environment when --env is not specified ("prd" or "uat")
 default = "prd"
@@ -118,10 +133,12 @@ default = "prd"
 [environments.prd]
 ukg_home_url = "https://ukg-prod.example.com/wfd/home"
 sf_home_url = "https://sf.example.com/sf/"
+sf_company_id = ""
 
 [environments.uat]
 ukg_home_url = "https://ukg-uat.example.com/"
 sf_home_url = "https://sf-uat.example.com/sf/"
+sf_company_id = ""
 always_check_sf = true
 
 [logging]
