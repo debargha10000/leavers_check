@@ -79,6 +79,8 @@ python main.py --test 100001            # Test a single Person ID
 python main.py --limit 5                # Evaluate only the first 5 rows
 python main.py --always-check-sf        # Also query SF when UKG is inactive (detect Scenario 4)
 python main.py --deep-check             # Fetch SF event reason / job details for Scenario 3 records
+python main.py --terminate              # Automatically terminate Scenario 2 employees in UKG
+python main.py --no-terminate           # Dry run (override config to skip UKG edits)
 python main.py --file path/to/file.xls  # Use an explicit Excel file
 python main.py --config custom.toml     # Use an alternate TOML config
 ```

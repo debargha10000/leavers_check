@@ -73,6 +73,29 @@ class BrowserConfig:
 
 
 @dataclass(slots=True)
+class UKGTerminationConfig:
+    """UKG People Editor DOM selectors and labels used for Scenario 2 termination."""
+
+    slat_checkbox_selector: str = 'input.selection-model-value[type="checkbox"]'
+    goto_button_selector: str = "#goToDropdownButton"
+    goto_people_selector: str = (
+        'li[automation-id="quickFind-iaGotoPeopleInformation"] button.destination-link'
+    )
+    people_info_panel_toggle_selector: str = 'div.panel-heading[data-target="#GeneralPanelPlugin"]'
+    people_info_panel_body_selector: str = "#GeneralPanelPlugin"
+    emp_status_grid_selector: str = "#gnrlInfoUserInfoGrid"
+    user_status_grid_selector: str = "#UserAcctUserInfoGrid"
+    save_button_selector: str = (
+        '[id="com.kronos.wfc.ngui.peopleeditor.save"] button, '
+        "#peopleeditor\\.toolbar\\.actions\\.save button"
+    )
+    confirm_dialog_selector: str = '[id="pe.userStatus.confirm"]'
+    terminated_status_label: str = "Terminated"
+    inactive_status_label: str = "Inactive"
+    page_load_timeout_seconds: int = 25
+
+
+@dataclass(slots=True)
 class UKGConfig:
     """UKG tab matching, authentication checks, and UI selector settings."""
 
@@ -91,6 +114,7 @@ class UKGConfig:
     slat_name_selector: str
     drawer_ready_timeout_seconds: int
     search_wait_ms: int
+    termination: UKGTerminationConfig = field(default_factory=UKGTerminationConfig)
 
 
 @dataclass(slots=True)
@@ -146,6 +170,8 @@ class CheckerConfig:
     deep_check_scenario3: bool
     batch_delay_seconds: float
     max_retries: int
+    terminate_scenario2: bool = False
+    confirm_each_termination: bool = False
 
 
 @dataclass(slots=True)
@@ -287,6 +313,58 @@ def load_config(
     )
 
     ukg_raw = _section(raw, "systems", "ukg")
+    ukg_term_raw = _section(raw, "systems", "ukg", "termination")
+    ukg_term = UKGTerminationConfig(
+        slat_checkbox_selector=str(
+            ukg_term_raw.get(
+                "slat_checkbox_selector",
+                'input.selection-model-value[type="checkbox"]',
+            )
+        ),
+        goto_button_selector=str(
+            ukg_term_raw.get("goto_button_selector", "#goToDropdownButton")
+        ),
+        goto_people_selector=str(
+            ukg_term_raw.get(
+                "goto_people_selector",
+                'li[automation-id="quickFind-iaGotoPeopleInformation"] button.destination-link',
+            )
+        ),
+        people_info_panel_toggle_selector=str(
+            ukg_term_raw.get(
+                "people_info_panel_toggle_selector",
+                'div.panel-heading[data-target="#GeneralPanelPlugin"]',
+            )
+        ),
+        people_info_panel_body_selector=str(
+            ukg_term_raw.get("people_info_panel_body_selector", "#GeneralPanelPlugin")
+        ),
+        emp_status_grid_selector=str(
+            ukg_term_raw.get("emp_status_grid_selector", "#gnrlInfoUserInfoGrid")
+        ),
+        user_status_grid_selector=str(
+            ukg_term_raw.get("user_status_grid_selector", "#UserAcctUserInfoGrid")
+        ),
+        save_button_selector=str(
+            ukg_term_raw.get(
+                "save_button_selector",
+                '[id="com.kronos.wfc.ngui.peopleeditor.save"] button, '
+                "#peopleeditor\\.toolbar\\.actions\\.save button",
+            )
+        ),
+        confirm_dialog_selector=str(
+            ukg_term_raw.get("confirm_dialog_selector", '[id="pe.userStatus.confirm"]')
+        ),
+        terminated_status_label=str(
+            ukg_term_raw.get("terminated_status_label", "Terminated")
+        ),
+        inactive_status_label=str(
+            ukg_term_raw.get("inactive_status_label", "Inactive")
+        ),
+        page_load_timeout_seconds=int(
+            ukg_term_raw.get("page_load_timeout_seconds", 25)
+        ),
+    )
     ukg = UKGConfig(
         name=str(ukg_raw.get("name", "UKG")),
         home_url=str(ukg_raw.get("home_url", "https://ukg-prod.example.com/wfd/home")),
@@ -309,6 +387,7 @@ def load_config(
         slat_name_selector=str(ukg_raw.get("slat_name_selector", ".mainTabularData")),
         drawer_ready_timeout_seconds=int(ukg_raw.get("drawer_ready_timeout_seconds", 35)),
         search_wait_ms=int(ukg_raw.get("search_wait_ms", 2500)),
+        termination=ukg_term,
     )
 
     sf_raw = _section(raw, "systems", "sf")
@@ -385,6 +464,8 @@ def load_config(
         deep_check_scenario3=bool(checker_raw.get("deep_check_scenario3", True)),
         batch_delay_seconds=float(checker_raw.get("batch_delay_seconds", 0.5)),
         max_retries=int(checker_raw.get("max_retries", 1)),
+        terminate_scenario2=bool(checker_raw.get("terminate_scenario2", False)),
+        confirm_each_termination=bool(checker_raw.get("confirm_each_termination", False)),
     )
 
     report_raw = _section(raw, "report")

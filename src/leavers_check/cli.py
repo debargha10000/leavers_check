@@ -81,6 +81,24 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Fetch SF job/event-reason details for Scenario 3 (Active in Both)",
     )
+    term_group = parser.add_mutually_exclusive_group()
+    term_group.add_argument(
+        "--terminate",
+        action="store_true",
+        default=None,
+        help="Automatically mark Scenario 2 employees as Terminated in UKG",
+    )
+    term_group.add_argument(
+        "--no-terminate",
+        action="store_true",
+        default=None,
+        help="Dry run: do not modify UKG records for Scenario 2 employees",
+    )
+    parser.add_argument(
+        "--term-date",
+        default=None,
+        help="Termination date (DD/MM/YYYY) when combining --test with --terminate",
+    )
     parser.add_argument(
         "--cdp-port",
         type=int,
@@ -159,6 +177,10 @@ async def run_workflow(
         cfg.checker.always_check_sf = args.always_check_sf
     if args.deep_check is not None:
         cfg.checker.deep_check_scenario3 = args.deep_check
+    if getattr(args, "terminate", None):
+        cfg.checker.terminate_scenario2 = True
+    elif getattr(args, "no_terminate", None):
+        cfg.checker.terminate_scenario2 = False
     if args.incognito is not None:
         cfg.browser.incognito = args.incognito
     if getattr(args, "close_browser", None):
@@ -239,18 +261,24 @@ async def run_workflow(
                 "Person ID": test_id,
                 "First Name": "Test",
                 "Last Name": "User",
-                "Termination Date": "N/A",
+                "Termination Date": args.term_date or "",
                 "Legal Entity (Label)": "Test Entity",
                 "UPN": "test@example.com",
             }
-            res = await checker.evaluate_employee(dummy_record, always_check_sf=True)
+            res = await checker.evaluate_employee(
+                dummy_record,
+                always_check_sf=True,
+                terminate=cfg.checker.terminate_scenario2,
+            )
 
             print("\n--- Test Result ---")
             for key, value in res.items():
-                if key not in ("UKG Details", "SF Details"):
-                    print(f" {key:<22}: {value}")
+                if key not in ("UKG Details", "SF Details", "Termination Details"):
+                    print(f" {key:<24}: {value}")
             print("\nUKG Raw Details:", res["UKG Details"])
             print("SF Raw Details: ", res["SF Details"])
+            if res.get("Termination Details"):
+                print("Termination Raw:", res["Termination Details"])
             return 0
 
         # Mode B: Batch Excel reconciliation
@@ -299,6 +327,7 @@ async def run_workflow(
         "total_in_file": total_records,
         "always_check_sf": cfg.checker.always_check_sf,
         "deep_check": cfg.checker.deep_check_scenario3,
+        "terminate_scenario2": cfg.checker.terminate_scenario2,
         "started_at": started_dt.strftime("%Y-%m-%d %H:%M:%S"),
         "completed_at": completed_dt.strftime("%Y-%m-%d %H:%M:%S"),
         "duration_seconds": duration_seconds,

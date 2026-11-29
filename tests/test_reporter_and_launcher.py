@@ -50,11 +50,33 @@ class TestReporterAndLauncher(unittest.TestCase):
                 "SF Active": False,
                 "SF Found Name": "",
                 "SF Job Info": "",
+                "Termination Result": "Date Updated (30/11/2026 -> 21/11/2026)",
+                "Previous UKG Term Date": "30/11/2026",
+                "Termination Details": {"old_statuses": ["Inactive"]},
                 "Scenario": "Scenario 2",
                 "Scenario Description": "Discrepancy",
-                "Action Required": "Terminate in UKG",
-                "Status Code": "ACTION_REQUIRED",
+                "Action Required": "Updated UKG termination date",
+                "Status Code": "TERM_DATE_UPDATED",
                 "UPN": "bob@example.com",
+            },
+            {
+                "Person ID": "1005",
+                "Employee Name": "Eve White",
+                "Termination Date": "",
+                "Legal Entity": "Example UK",
+                "UKG Active": True,
+                "UKG Found Name": "Eve White",
+                "SF Checked": True,
+                "SF Active": False,
+                "SF Found Name": "",
+                "SF Job Info": "",
+                "Termination Result": "Skipped (Blank Termination Date)",
+                "Previous UKG Term Date": "",
+                "Scenario": "Scenario 2",
+                "Scenario Description": "Discrepancy",
+                "Action Required": "Manual Review",
+                "Status Code": "MISSING_TERM_DATE",
+                "UPN": "eve@example.com",
             },
             {
                 "Person ID": "1003",
@@ -124,6 +146,10 @@ class TestReporterAndLauncher(unittest.TestCase):
             self.assertTrue(note_path.is_file())
             note_content = note_path.read_text(encoding="utf-8")
             self.assertIn("1002", note_content)
+            self.assertIn("30/11/2026", note_content)
+            self.assertIn("Inactive to Terminated", note_content)
+            self.assertIn("1005", note_content)
+            self.assertIn("Termination Date is blank", note_content)
             self.assertIn("1003", note_content)
             self.assertIn("HIRNEW", note_content)
             self.assertIn("1004", note_content)
@@ -133,7 +159,7 @@ class TestReporterAndLauncher(unittest.TestCase):
             self.assertEqual(wb.sheetnames, ["Leavers Audit", "Summary"])
             self.assertEqual(wb["Leavers Audit"]["G2"].value, "SKIPPED")
             self.assertEqual(wb["Summary"]["B4"].value, "UAT")
-            self.assertEqual(wb["Summary"]["B7"].value, 4)
+            self.assertEqual(wb["Summary"]["B7"].value, 5)
 
     def test_empty_summary_does_not_divide_by_zero(self) -> None:
         cfg = ReportConfig("Leavers", "Note", True, "Audit", "Summary", "Title")

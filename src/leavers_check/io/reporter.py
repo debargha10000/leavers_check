@@ -42,6 +42,9 @@ class LeaversReporter:
     def _by_scenario(self, scenario: str) -> list[dict[str, Any]]:
         return [r for r in self.results if r.get("Scenario") == scenario]
 
+    def _by_status(self, status_code: str) -> list[dict[str, Any]]:
+        return [r for r in self.results if r.get("Status Code") == status_code]
+
     def _sf_checked_for_all(self) -> bool:
         if "always_check_sf" in self.meta:
             return bool(self.meta["always_check_sf"])
@@ -56,6 +59,12 @@ class LeaversReporter:
         s3 = self._by_scenario("Scenario 3")
         s4 = self._by_scenario("Scenario 4")
         errs = self._by_scenario("Error")
+
+        terminated = self._by_status("TERMINATED_IN_UKG")
+        date_updated = self._by_status("TERM_DATE_UPDATED")
+        missing_date = self._by_status("MISSING_TERM_DATE")
+        term_failed = self._by_status("TERMINATION_FAILED")
+        pending_s2 = self._by_status("ACTION_REQUIRED")
 
         s1_pct = (len(s1) / total * 100.0) if total > 0 else 0.0
         s1_label = (
@@ -73,23 +82,54 @@ class LeaversReporter:
             if self.meta.get("source_file"):
                 print(f" Source File             : {self.meta['source_file']}")
             if self.meta.get("duration_seconds") is not None:
-                print(f" Execution Time          : {_format_duration(self.meta.get('duration_seconds'))}")
+                print(
+                    f" Execution Time          : {_format_duration(self.meta.get('duration_seconds'))}"
+                )
         print(f" Total Leavers Evaluated : {total}")
         print(f" [Scenario 1] {s1_label:<36}: {len(s1)} ({s1_pct:.1f}%)")
-        print(f" [Scenario 2] Active in UKG, Inactive SF        : {len(s2)} (ACTION REQUIRED)")
+        print(f" [Scenario 2] Active in UKG, Inactive SF        : {len(s2)}")
+        if terminated or date_updated or term_failed or missing_date:
+            print(f"     - Terminated in UKG                        : {len(terminated)}")
+            print(f"     - Termination Date Updated                 : {len(date_updated)}")
+            print(f"     - Missing Termination Date                 : {len(missing_date)}")
+            print(f"     - Termination Failed                       : {len(term_failed)}")
         print(f" [Scenario 3] Active in both (Verify reason)    : {len(s3)}")
         print(f" [Scenario 4] Inactive UKG, Active SF           : {len(s4)}")
         if errs:
             print(f" [Error]      Lookup Failed / Needs Retry       : {len(errs)}")
         print("=" * 70)
 
-        if s2:
-            print("\n [!] ACTION REQUIRED - EMPLOYEES TO TERMINATE IN UKG:")
-            for item in s2:
+        if terminated:
+            print("\n [OK] TERMINATED IN UKG:")
+            for item in terminated:
                 print(
                     f"   -> ID: {item['Person ID']:<10} "
                     f"Name: {item['Employee Name']:<25} "
-                    f"Term Date: {item['Termination Date']}"
+                    f"{item.get('Termination Result', '')}"
+                )
+
+        if date_updated:
+            print("\n [OK] TERMINATION DATE UPDATED IN UKG:")
+            for item in date_updated:
+                print(
+                    f"   -> ID: {item['Person ID']:<10} "
+                    f"Name: {item['Employee Name']:<25} "
+                    f"Old: {item.get('Previous UKG Term Date', '')} -> New: {item['Termination Date']}"
+                )
+
+        if missing_date:
+            print("\n [!] BLANK TERMINATION DATE IN SHEET:")
+            for item in missing_date:
+                print(f"   -> ID: {item['Person ID']:<10} Name: {item['Employee Name']:<25}")
+
+        if pending_s2 or term_failed:
+            print("\n [!] ACTION REQUIRED - EMPLOYEES TO TERMINATE IN UKG:")
+            for item in [*pending_s2, *term_failed]:
+                print(
+                    f"   -> ID: {item['Person ID']:<10} "
+                    f"Name: {item['Employee Name']:<25} "
+                    f"Term Date: {item['Termination Date']} "
+                    f"({item.get('Termination Result', '')})"
                 )
 
         if s4:
@@ -119,19 +159,24 @@ class LeaversReporter:
                     f"Detail: {item['Scenario Description']}"
                 )
 
-        if not s2 and not s4 and not errs and total > 0:
-            print("\n [OK] No UKG terminations or SF anomalies detected.")
+        if not pending_s2 and not term_failed and not missing_date and not s4 and not errs and total > 0:
+            print("\n [OK] No pending UKG terminations or SF anomalies remain.")
         print("=" * 70 + "\n")
 
     def generate_ticket_note(self) -> str:
         """Generate a ready-to-paste resolution note covering Scenarios 2, 3, 4, and Errors."""
         s1 = self._by_scenario("Scenario 1")
-        s2 = self._by_scenario("Scenario 2")
         s3 = self._by_scenario("Scenario 3")
         s4 = self._by_scenario("Scenario 4")
         errs = self._by_scenario("Error")
-        total = len(self.results)
 
+        terminated = self._by_status("TERMINATED_IN_UKG")
+        date_updated = self._by_status("TERM_DATE_UPDATED")
+        missing_date = self._by_status("MISSING_TERM_DATE")
+        term_failed = self._by_status("TERMINATION_FAILED")
+        pending_s2 = self._by_status("ACTION_REQUIRED")
+
+        total = len(self.results)
         lines = [f"Weekly Leavers audit completed for {total} record(s)."]
         if self.meta.get("source_file"):
             lines.append(f"Source file: {Path(str(self.meta['source_file'])).name}")
@@ -150,14 +195,57 @@ class LeaversReporter:
                     f"\nClean Records (Scenario 1): {len(s1)} employee(s) confirmed inactive in UKG (SuccessFactors lookup skipped per configuration)."
                 )
 
-        if s2:
+        if terminated:
             lines.append(
-                f"\nAction Required - Active in UKG / Inactive in SF (Scenario 2 - {len(s2)} employee(s)):"
+                f"\nTerminated in UKG (Scenario 2 - {len(terminated)} employee(s)):"
             )
-            for item in s2:
+            for item in terminated:
+                lines.append(
+                    f"- {item['Person ID']} ({item['Employee Name']}) was active in UKG and inactive in SF; "
+                    f"marked as Terminated in UKG effective {item['Termination Date']}."
+                )
+
+        if date_updated:
+            lines.append(
+                f"\nTermination Date Updated in UKG (Scenario 2 - {len(date_updated)} employee(s)):"
+            )
+            for item in date_updated:
+                old_date = item.get("Previous UKG Term Date") or "an earlier/future date"
+                old_statuses = (item.get("Termination Details") or {}).get("old_statuses") or []
+                inactive_txt = (
+                    " (status also updated from Inactive to Terminated)"
+                    if any(str(s).lower() == "inactive" for s in old_statuses)
+                    else ""
+                )
+                lines.append(
+                    f"- {item['Person ID']} ({item['Employee Name']}): User was marked as terminated in UKG on "
+                    f"{old_date}; edited to {item['Termination Date']} as per the leavers report{inactive_txt}."
+                )
+
+        if missing_date:
+            lines.append(
+                f"\nBlank Termination Date (Manual Review Required - {len(missing_date)} employee(s)):"
+            )
+            for item in missing_date:
+                lines.append(
+                    f"- {item['Person ID']} ({item['Employee Name']}) is active in UKG and inactive in SF, "
+                    "but Termination Date is blank in the source sheet. Please confirm date and update manually."
+                )
+
+        if pending_s2 or term_failed:
+            pending_all = [*pending_s2, *term_failed]
+            lines.append(
+                f"\nAction Required - Active in UKG / Inactive in SF (Scenario 2 - {len(pending_all)} employee(s)):"
+            )
+            for item in pending_all:
+                reason = (
+                    f" ({item['Termination Result']})"
+                    if item.get("Status Code") == "TERMINATION_FAILED"
+                    else ""
+                )
                 lines.append(
                     f"- {item['Person ID']} ({item['Employee Name']}) remains active in UKG. "
-                    f"Please terminate in UKG with effective Termination Date: {item['Termination Date']}."
+                    f"Please terminate in UKG with effective Termination Date: {item['Termination Date']}.{reason}"
                 )
 
         if s4:
@@ -193,8 +281,11 @@ class LeaversReporter:
                     f"- {item['Person ID']} ({item['Employee Name']}): {item['Scenario Description']}."
                 )
 
-        if not s2 and not s4 and not errs:
-            lines.append("\nAll required checks passed with no pending UKG terminations. Okay to close.")
+        if not pending_s2 and not term_failed and not missing_date and not s4 and not errs:
+            if terminated or date_updated:
+                lines.append("\nAll required UKG terminations have been completed. Okay to close.")
+            else:
+                lines.append("\nAll required checks passed with no pending UKG terminations. Okay to close.")
         else:
             lines.append("\nPlease review the items above before closing the ticket.")
 
@@ -229,6 +320,8 @@ class LeaversReporter:
             "Scenario",
             "Scenario Description",
             "Action Required",
+            "Termination Result",
+            "Previous UKG Term Date",
             "Status Code",
             "UPN",
         ]
@@ -290,6 +383,8 @@ class LeaversReporter:
                     scenario,
                     r.get("Scenario Description", ""),
                     r.get("Action Required", ""),
+                    r.get("Termination Result", ""),
+                    r.get("Previous UKG Term Date", ""),
                     status_code,
                     r.get("UPN", ""),
                 ]
@@ -297,11 +392,15 @@ class LeaversReporter:
 
             fill = fills.get(scenario)
             s_font = scenario_fonts.get(scenario, Font())
+            if status_code in {"TERMINATED_IN_UKG", "TERM_DATE_UPDATED"}:
+                fill = PatternFill(start_color="D9EAD3", end_color="D9EAD3", fill_type="solid")
+                s_font = Font(color="274E13", bold=True)
+
             for col_idx in range(1, len(headers) + 1):
                 c = ws.cell(row=row_idx, column=col_idx)
                 c.border = thin_border
                 c.alignment = Alignment(vertical="center")
-                if col_idx in (10, 11, 12):
+                if col_idx in (10, 11, 12, 13):
                     if fill:
                         c.fill = fill
                     c.font = s_font
@@ -332,18 +431,19 @@ class LeaversReporter:
             ("Total Records in File:", self.meta.get("total_in_file", len(self.results)), None),
             ("Records Evaluated:", len(self.results), Font(bold=True)),
             ("Always Check SF:", "Yes" if self._sf_checked_for_all() else "No", None),
-            (
-                "Deep Check (Scenario 3):",
-                "Yes" if self.meta.get("deep_check") else "No",
-                None,
-            ),
+            ("Deep Check (Scenario 3):", "Yes" if self.meta.get("deep_check") else "No", None),
+            ("Auto-Terminate Scenario 2:", "Yes" if self.meta.get("terminate_scenario2") else "No", None),
             ("Started At:", str(self.meta.get("started_at", "N/A")), None),
             ("Completed At:", str(self.meta.get("completed_at", "N/A")), None),
             ("Execution Duration:", _format_duration(self.meta.get("duration_seconds")), Font(bold=True)),
             ("Log File:", str(self.meta.get("log_file", "N/A")), None),
             ("", "", None),
             (s1_summary_label, len(self._by_scenario("Scenario 1")), None),
-            ("Scenario 2: Discrepancy (Terminate in UKG)", len(self._by_scenario("Scenario 2")), Font(bold=True, color="C65911")),
+            ("Scenario 2: Discrepancy (Active in UKG, Inactive SF)", len(self._by_scenario("Scenario 2")), Font(bold=True, color="C65911")),
+            ("  - Terminated in UKG:", len(self._by_status("TERMINATED_IN_UKG")), Font(color="274E13")),
+            ("  - UKG Term Date Updated:", len(self._by_status("TERM_DATE_UPDATED")), Font(color="274E13")),
+            ("  - Missing Termination Date:", len(self._by_status("MISSING_TERM_DATE")), Font(color="C65911")),
+            ("  - Termination Failed:", len(self._by_status("TERMINATION_FAILED")), Font(color="9C0006")),
             ("Scenario 3: Active in Both (Verify Reason)", len(self._by_scenario("Scenario 3")), None),
             ("Scenario 4: Anomaly (Active in SF, Not in UKG)", len(self._by_scenario("Scenario 4")), Font(bold=True, color="833C0C")),
             ("Errors: Lookup Failed / Needs Retry", len(self._by_scenario("Error")), Font(bold=True, color="9C0006")),

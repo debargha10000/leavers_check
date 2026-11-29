@@ -28,7 +28,7 @@ profile_dir_edge = "~/.leavers_check/profiles/edge"
 # Set to true (or pass --incognito) on corporate laptops to avoid SSO cookie conflicts
 incognito = false
 # Set to true to close browser tabs/windows opened by this run on completion or abort
-close_browser_on_exit = true
+close_browser_on_exit = false
 launch_timeout_seconds = 15
 connect_timeout_ms = 5000
 extra_args = ["--no-first-run", "--no-default-browser-check"]
@@ -66,6 +66,20 @@ slat_selector = ".slats-component-slat"
 slat_name_selector = ".mainTabularData"
 drawer_ready_timeout_seconds = 35
 search_wait_ms = 2500
+
+[systems.ukg.termination]
+slat_checkbox_selector = 'input.selection-model-value[type="checkbox"]'
+goto_button_selector = "#goToDropdownButton"
+goto_people_selector = 'li[automation-id="quickFind-iaGotoPeopleInformation"] button.destination-link'
+people_info_panel_toggle_selector = 'div.panel-heading[data-target="#GeneralPanelPlugin"]'
+people_info_panel_body_selector = "#GeneralPanelPlugin"
+emp_status_grid_selector = "#gnrlInfoUserInfoGrid"
+user_status_grid_selector = "#UserAcctUserInfoGrid"
+save_button_selector = '[id="com.kronos.wfc.ngui.peopleeditor.save"] button, #peopleeditor\\.toolbar\\.actions\\.save button'
+confirm_dialog_selector = '[id="pe.userStatus.confirm"]'
+terminated_status_label = "Terminated"
+inactive_status_label = "Inactive"
+page_load_timeout_seconds = 25
 
 [systems.sf]
 name = "SuccessFactors"
@@ -108,7 +122,11 @@ required_columns = [
 # If true, always query SF even when UKG is inactive (detects Scenario 4 anomalies)
 always_check_sf = false
 # If true, fetch SF job details / event reason (e.g. New Hire / Rehire) for Scenario 3
-deep_check_scenario3 = true
+deep_check_scenario3 = false
+# If true (or --terminate), mark Scenario 2 employees as Terminated in UKG
+terminate_scenario2 = true
+# If true, ask for interactive y/N confirmation before saving each UKG termination
+confirm_each_termination = true
 batch_delay_seconds = 0.5
 max_retries = 1
 
