@@ -128,16 +128,61 @@ class UKGClient:
         try:
             frame, search_input = await self._ensure_search_ready(page)
 
+            await search_input.click()
             await search_input.fill("")
             await search_input.fill(person_id)
 
-            search_btn = frame.locator(self.cfg.search_button_selector)
-            if await search_btn.is_visible() and not await search_btn.is_disabled():
+            search_btn = frame.locator(self.cfg.search_button_selector).first
+            btn_ready = False
+            for attempt in range(15):
+                if await search_btn.is_visible() and not await search_btn.is_disabled():
+                    btn_ready = True
+                    break
+                # If AngularJS missed .fill() on a slow/managed browser, re-enter via keystrokes.
+                if attempt == 4:
+                    await search_input.fill("")
+                    await search_input.press_sequentially(person_id, delay=25)
+                await page.wait_for_timeout(200)
+
+            if btn_ready:
+                await search_btn.scroll_into_view_if_needed()
                 await search_btn.click()
+                await page.wait_for_timeout(500)
+                # If the click only focused the button (e.g. corporate DPI/browser policy)
+                # and no matching result or loading state appeared yet, also press Enter on the input.
+                slats_check = frame.locator(self.cfg.slat_selector).filter(has_text=person_id)
+                if await slats_check.count() == 0:
+                    await search_input.click()
+                    await search_input.press("Enter")
             else:
+                logger.warning(
+                    "UKG Search button remained disabled/hidden for Person ID %s; pressing Enter fallback.",
+                    person_id,
+                )
+                await search_input.click()
                 await search_input.press("Enter")
 
-            await page.wait_for_timeout(self.cfg.search_wait_ms)
+            slats = frame.locator(self.cfg.slat_selector)
+            count_locator = frame.locator(self.cfg.totals_counter_selector).first
+            max_wait_ms = max(self.cfg.search_wait_ms, 8000)
+            elapsed_ms = 0
+            min_wait_ms = min(1000, self.cfg.search_wait_ms)
+            if min_wait_ms > 0:
+                await page.wait_for_timeout(min_wait_ms)
+                elapsed_ms += min_wait_ms
+
+            while elapsed_ms < max_wait_ms:
+                if await slats.filter(has_text=person_id).count() > 0:
+                    break
+                if elapsed_ms >= self.cfg.search_wait_ms:
+                    if await count_locator.is_visible():
+                        cnt_txt = await count_locator.inner_text()
+                        if "[0]" in cnt_txt or await slats.count() == 0:
+                            break
+                    elif await slats.count() == 0:
+                        break
+                await page.wait_for_timeout(250)
+                elapsed_ms += 250
 
             total_count = 0
             count_locator = frame.locator(self.cfg.totals_counter_selector).first

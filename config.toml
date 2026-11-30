@@ -124,11 +124,11 @@ always_check_sf = false
 # If true, fetch SF job details / event reason (e.g. New Hire / Rehire) for Scenario 3
 deep_check_scenario3 = false
 # If true (or --terminate), mark Scenario 2 employees as Terminated in UKG
-terminate_scenario2 = true
+terminate_scenario2 = false
 # If true, ask for interactive y/N confirmation before saving each UKG termination
 confirm_each_termination = true
 batch_delay_seconds = 0.5
-max_retries = 1
+max_retries = 2
 
 [report]
 excel_filename_prefix = "Leavers_Check_Report"
